@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
@@ -283,6 +283,15 @@ class RateLimit:
         )
 
 
+def _own_page(request: Request) -> None:
+    """Refuse a sign-in sent by a page of another site, before it is counted: browsers let any page
+    post to this address (it cannot read the answer) and name the page in Origin. A caller that is
+    not a browser sends no Origin."""
+    origin = request.headers.get("origin")
+    if origin is not None and urlsplit(origin).netloc != request.headers.get("host"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "sign in from the console's own page")
+
+
 def _file_ref(value: str | None) -> str | None:
     """The agent's opaque file id, or None if absent or malformed (then it is just not linked)."""
     return value if value and re.fullmatch(r"[0-9a-f]{32}", value) else None
@@ -494,7 +503,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many codes outstanding")
         return {"code": code, "expires_in": CODE_SECONDS}
 
-    @app.post("/v1/console/session", dependencies=[Depends(limiter)])
+    # its own budget: this route answers callers without a token, so on the shared one any program
+    # or web page could have used up what the agent's file checks need
+    sign_in_limiter = RateLimit(settings.rate_limit_per_minute)
+
+    @app.post("/v1/console/session", dependencies=[Depends(_own_page), Depends(sign_in_limiter)])
     def console_session(
         body: SessionBody,
         credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
@@ -569,7 +582,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     detonate_limiter = RateLimit(settings.detonation_per_minute)
 
-    @app.post("/v1/urls/detonate", dependencies=[Depends(detonate_limiter)])
+    # the token first: a caller without one must not use up the few openings a minute
+    @app.post("/v1/urls/detonate", dependencies=[Depends(require_token), Depends(detonate_limiter)])
     async def detonate(
         request: AnalyzeRequest, caller: Annotated[Caller, Depends(require_token)]
     ) -> DetonateResponse:
