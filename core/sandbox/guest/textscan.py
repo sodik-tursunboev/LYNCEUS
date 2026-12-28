@@ -11,7 +11,7 @@ MAX_URLS = 100
 DEFAULT_URL_CHARS = 8192
 
 _CANDIDATE = re.compile(
-    r"(?i)(?<!\w)(?:(?:https?|hxxps?|ftp)(?:://|\[:\]//|\[://\]|:\\\\)|www(?:\.|\[\.\]))"
+    r"(?i)(?<![a-z0-9])(?:(?:https?|hxxps?|ftp)(?:://|\[:\]//|\[://\]|:\\\\)|www(?:\.|\[\.\]))"
     r"[^\s<>\"'`]+"
 )
 _STRIP = ".,;:!?*"
