@@ -20,6 +20,7 @@ import base64
 import ctypes
 import getpass
 import json
+import logging
 import os
 import sys
 from ctypes import wintypes
@@ -67,13 +68,22 @@ def unprotect(blob: bytes) -> bytes:
     return _call("CryptUnprotectData", blob)
 
 
+class StoreUnreadable(OSError):
+    """The store is there but cannot be read. Writing now would replace every secret in it."""
+
+
 def _read(store: Path) -> dict[str, str]:
+    """The stored blobs; empty when there is no store yet."""
     try:
-        raw = json.loads(store.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = json.loads(store.read_text(encoding="utf-8-sig"))  # an editor may have added a mark
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:
+        raise StoreUnreadable(f"{store} cannot be read ({type(e).__name__})") from None
     found = raw.get("secrets") if isinstance(raw, dict) else None
-    return {k: v for k, v in (found or {}).items() if isinstance(k, str) and isinstance(v, str)}
+    if not isinstance(found, dict):
+        raise StoreUnreadable(f"{store} is not a secrets store")
+    return {k: v for k, v in found.items() if isinstance(v, str)}
 
 
 def _write(store: Path, secrets: dict[str, str]) -> None:
@@ -84,9 +94,15 @@ def _write(store: Path, secrets: dict[str, str]) -> None:
 
 def load(store: Path | None = None) -> dict[str, str]:
     """name -> plain value, for every entry this user can open. One that cannot be opened (made by
-    another account or another computer) is left out, never guessed."""
+    another account or another computer) is left out, never guessed; so is a store that cannot be
+    read, with a warning (every secret in it then counts as not set)."""
     out = {}
-    for name, b64 in _read(store or STORE).items():
+    try:
+        blobs = _read(store or STORE)
+    except StoreUnreadable as e:
+        logging.getLogger(__name__).warning("%s: the secrets in it are not used", e)
+        return {}
+    for name, b64 in blobs.items():
         try:
             out[name] = unprotect(base64.b64decode(b64)).decode("utf-8")
         except (OSError, ValueError):
@@ -124,6 +140,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list")
     sub.add_parser("plaintext")
     args = ap.parse_args(argv)
+    try:
+        _read(STORE)  # now, not after a key has been typed
+    except StoreUnreadable as e:
+        print(f"{e}. Nothing was changed: repair that file or move it away first", file=sys.stderr)
+        return 2
     if args.command == "set":
         # at a terminal the value is typed hidden (no echo, nothing in shell history);
         # a script pipes it in
