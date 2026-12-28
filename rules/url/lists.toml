@@ -69,4 +69,16 @@ shared_hosts = [
   # added after the independent review: official hosts that serve whatever a user uploads or scripts
   "script.google.com", "forms.gle", "firebasestorage.googleapis.com", "dropbox.com", "github.com",
   "githubusercontent.com", "sway.office.com", "notion.so", "blob.core.windows.net", "amazonaws.com",
+  # the same kind of service on other listed domains: anyone's virtual machine, repository, form,
+  # tenant, notebook, report, transferred file or published document
+  "cloudapp.azure.com", "dev.azure.com", "gitlab.com", "wetransfer.com", "atlassian.net",
+  "customervoice.microsoft.com", "groups.google.com", "lookerstudio.google.com",
+  "colab.research.google.com", "storage.cloud.google.com", "express.adobe.com",
+  "acrobat.adobe.com", "documentcloud.adobe.com", "indd.adobe.com", "drive.proton.me",
+]
+
+# Pages on official domains that send the visitor to an address the URL does not show in a readable
+# form (ad clicks, search-result clicks, tracked links): never allowlisted. No score comes from them.
+opaque_redirects = [
+  "google.com/aclk", "bing.com/aclick", "bing.com/ck/a", "linkedin.com/slink",
 ]

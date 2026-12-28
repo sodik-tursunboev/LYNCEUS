@@ -13,8 +13,14 @@ from rules.url.data import brands, lists, official_domains, scoring
 CREDENTIAL_PHISH = "T1598.003"  # ATT&CK v20: Phishing for Information: Spearphishing Link
 MALICIOUS_LINK = "T1204.001"  # ATT&CK v20: User Execution: Malicious Link
 
-_MAX_PARAMS = 100  # bounded work on hostile input; a URL has 8192 characters at most
+_MAX_LAYERS = 4  # encodings peeled off one value, and redirects followed inside a redirect
 _BASE64 = re.compile(r"[A-Za-z0-9+/_-]{12,}={0,2}")
+_BASE64_HTTP = "aHR0c"  # how "http:" and "https:" start in base64
+_ABSOLUTE = re.compile(r"(https?):([/\\]*)|[/\\]{2}", re.I)
+_AMP = re.compile(r"/+amp/(?:s/)?[^/]+\.[^/]+", re.I)
+_WEB_ADDRESS = re.compile(r"https?:/", re.I)
+_EDGES = "".join(map(chr, range(0x21)))  # what a browser trims from both ends of a URL
+_VANISHES = dict.fromkeys(map(ord, "\t\n\r"))  # and what it drops inside one
 _DOUBLE_ENCODED = re.compile(r"%25[0-9A-Fa-f]{2}")
 _WORD = re.compile(r"[^a-z0-9]+")
 _TRICKS = {
@@ -32,34 +38,54 @@ def _official(u: ParsedUrl) -> bool:
 
 
 def _params(u: ParsedUrl) -> list[tuple[str, str]]:
-    return parse_qsl(u.query, keep_blank_values=True)[:_MAX_PARAMS]
+    """Every parameter: the parser's 8192-character cap is the bound. Reading only the first ones
+    would let `a&a&a&...` in front of the real one hide it."""
+    return parse_qsl(u.query, keep_blank_values=True)
 
 
-def _base64_url(value: str) -> str | None:
+def _base64_text(value: str) -> str | None:
     if not _BASE64.fullmatch(value):
         return None
     raw = value.replace("-", "+").replace("_", "/").rstrip("=")
     try:
-        text = base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("ascii")
-    except (binascii.Error, UnicodeDecodeError):
+        return base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8", "replace")
+    except binascii.Error:
         return None
-    return text if text.lower().startswith(("http://", "https://", "//")) else None
+
+
+def _base64_url(value: str) -> str | None:
+    text = _base64_text(value.replace(" ", "+"))  # the query parser read a raw "+" as a space
+    return text if text and text.lower().startswith(("http://", "https://", "//")) else None
+
+
+def _absolute(u: ParsedUrl, value: str) -> str | None:
+    """`value` as the absolute URL a browser would make of it when `u`'s site redirects there, or
+    None when it stays on the site. Spaces around it and tabs and newlines inside it vanish, a
+    backslash is a slash (`/\\evil.example`), and `http:x` is absolute seen from an https page while
+    `https:x` is only a path there."""
+    text = value.strip(_EDGES).translate(_VANISHES)
+    m = _ABSOLUTE.match(text)
+    if m is None or (m[1] and len(m[2]) < 2 and m[1].lower() == u.scheme):
+        return None
+    return text
+
+
+def _same_site(u: ParsedUrl, t: ParsedUrl) -> bool:
+    if t.host == u.host:  # also when neither has a registered domain: a router at 192.168.1.1
+        return True
+    if t.registered_domain is not None and t.registered_domain == u.registered_domain:
+        return True
+    known = official_domains()
+    brand = known.get(u.registered_domain or "")
+    return brand is not None and brand == known.get(t.registered_domain or "")  # google -> gmail
 
 
 def _elsewhere(u: ParsedUrl, candidate: str) -> ParsedUrl | None:
     """The parsed target, if it is an absolute URL on a different site from `u`."""
-    if not candidate.lower().startswith(("http://", "https://", "//", "\\\\")):
+    text = _absolute(u, candidate)
+    t = parse_url(text) if text is not None else None
+    if not isinstance(t, ParsedUrl) or t.host is None or _same_site(u, t):
         return None
-    t = parse_url(candidate)
-    if not isinstance(t, ParsedUrl) or t.host is None:
-        return None
-    if t.registered_domain is not None and t.registered_domain == u.registered_domain:
-        return None
-    known = official_domains()
-    if u.registered_domain in known and known[u.registered_domain or ""] == known.get(
-        t.registered_domain or ""
-    ):
-        return None  # google.com sending you to gmail.com
     return t
 
 
@@ -78,14 +104,51 @@ def _targets(u: ParsedUrl) -> Iterator[tuple[str, str, ParsedUrl]]:
             yield name.lower(), hidden, target
 
 
-def hands_over_control(u: ParsedUrl) -> bool:
+def shared_host(host: str) -> bool:
+    """An official host where anyone can publish content (`shared_hosts`)."""
+    return any(host == h or host.endswith("." + h) for h in lists()["shared_hosts"])
+
+
+def _leaves(u: ParsedUrl, value: str, depth: int) -> bool:
+    """Does this piece of the query lead off the official site, however it is wrapped? What cannot
+    be read to the end counts as leaving."""
+    text = value
+    for _ in range(_MAX_LAYERS):
+        address = _absolute(u, text)
+        if address is not None:
+            t = parse_url(address)
+            return (
+                not isinstance(t, ParsedUrl)
+                or t.host is None
+                or not _same_site(u, t)
+                or shared_host(t.host)
+                or hands_over_control(t, depth - 1)
+            )
+        inner = unquote(text)
+        if inner == text:  # not percent-encoded: base64, perhaps behind a prefix (Bing's `u=a1...`)
+            start = text.find(_BASE64_HTTP)
+            run = _BASE64.match(text, start) if start >= 0 else None
+            inner = (_base64_text(run[0]) if run else None) or text
+        if inner == text:
+            return False
+        text = inner
+    return True
+
+
+def hands_over_control(u: ParsedUrl, depth: int = _MAX_LAYERS) -> bool:
     """True when the URL passes the visitor on to another site: an off-site URL in ANY query
-    parameter (not only the well-known redirect names), or an AMP-style path that embeds a host.
-    Such a link on an official domain is not "the official site", so the allowlist must not vouch
-    for it (independent review R1)."""
-    if next(_targets(u), None) is not None:
+    parameter or in its name (not only the well-known redirect names), a redirect inside a
+    redirect, an address in the path (AMP viewers), or an endpoint known to redirect to an address
+    it does not show. Such a link on an official domain is not "the official site", so the allowlist
+    must not vouch for it (independent review R1). It decides only that: it adds no score."""
+    if depth <= 0:
         return True
-    return re.match(r"^/amp/s/[^/]+\.[^/]+", u.path, re.I) is not None
+    path = unquote(u.path)
+    if _AMP.match(path) or _WEB_ADDRESS.search(path):
+        return True
+    if f"{u.registered_domain}{path.lower().rstrip('/')}" in lists()["opaque_redirects"]:
+        return True
+    return any(_leaves(u, text, depth) for pair in _params(u) for text in pair if text)
 
 
 @rule("url.shortener", "obfuscation")
@@ -175,11 +238,7 @@ def credential_bait(u: ParsedUrl) -> str | None:
         return None
     # DA3: share-tracking parameters (utm_medium=twitter) name a brand without meaning it; ignoring
     # them cost 0 of 558 training phishing hits and removed a false alarm on dev
-    query = "&".join(
-        f"{k}={v}"
-        for k, v in parse_qsl(u.query, keep_blank_values=True)[:_MAX_PARAMS]
-        if not k.lower().startswith("utm_")
-    )
+    query = "&".join(f"{k}={v}" for k, v in _params(u) if not k.lower().startswith("utm_"))
     text = _strip_oauth(unquote(f"{u.path}?{query}").lower())
     brand = _brand_named(text)
     keyword = next((k for k in lists()["keywords"] if k in text), None)
