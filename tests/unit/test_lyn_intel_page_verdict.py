@@ -1,10 +1,12 @@
 """Opening a page adds to a verdict and takes nothing away (deep review of core/detonate and
 core/brain)."""
 
+import asyncio
 from datetime import UTC, datetime
 
 import pytest
 
+from core.brain.run import Brain
 from core.contracts import Confidence, ProviderResult, ProviderStatus
 from core.contracts import VerdictState as V
 from core.detection.engine import UrlAnalysis, analyze_url
@@ -12,6 +14,7 @@ from core.detonate.judge import judge
 from core.detonate.models import PageReport
 from core.intel.base import IntelOutcome, IntelResult
 from core.risk.correlate import correlate
+from tests.unit.test_brain_page import FakeModel, answer, page
 
 PLAIN = "https://quiet-shop.test/a"
 
@@ -45,3 +48,20 @@ def test_opening_a_page_gives_no_confidence_of_its_own() -> None:
     start = analyze_url("https://account-review.test/login")
     page = PageReport(status="ok", final_url=PLAIN, http_status=200, title="Welcome")
     assert judge(start, page).verdict.confidence is Confidence.LOW
+
+
+def brain(start_url: str, report: PageReport) -> set[str]:
+    start = analyze_url(start_url)
+    after = asyncio.run(Brain(FakeModel(answer()), 5).page(start, report, judge(start, report)))
+    return {s.rule_id for s in after.verdict.signals}
+
+
+def test_the_brain_judges_the_page_where_it_was_not_where_the_link_began() -> None:
+    # a short link to PayPal's real sign-in page is no impersonation
+    assert "brain.page_impersonation" not in brain(
+        "https://short.test/x7", page("https://www.paypal.com/signin")
+    )
+    # a link on PayPal's own domain that leads to a copy elsewhere is
+    assert "brain.page_impersonation" in brain(
+        "https://www.paypal.com/out?to=x", page("https://plain-site.example/account")
+    )
