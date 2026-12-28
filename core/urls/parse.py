@@ -41,6 +41,7 @@ _KNOWN_NO_SLASHES = frozenset(  # schemes that are valid without "//"
 _DANGEROUS = frozenset({"javascript", "data", "vbscript", "file", "blob"})
 _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*):")
 _PORT_NEXT = re.compile(r"\d{1,5}(?:[/\\?#]|$)")
+_PASSWORD_NEXT = re.compile(r"[^/\\?#]*@")
 _DOUBLE_ENCODED = re.compile(r"%25[0-9A-Fa-f]{2}")
 _REFANG_SCHEME = re.compile(r"(?i)^hxxp(s?)(?=[\[:])")
 _REFANG_TOKEN = re.compile(r"(?i)\[(?:\.|dot|:|://|/|@|at)\]|\((?:\.|dot)\)|\{(?:\.|dot)\}")
@@ -140,7 +141,11 @@ def _scheme_of(text: str) -> str | None:
     scheme = m.group(1).lower()
     if scheme in _NEEDS_HOST or scheme in _KNOWN_NO_SLASHES:
         return scheme
-    return None if _PORT_NEXT.match(text, m.end()) else scheme  # name:8080 is host:port
+    if _PORT_NEXT.match(text, m.end()):
+        return None  # name:8080 is host:port
+    # `www.paypal.com:x@evil.example/` is user:password@host to an address bar; no scheme with a dot
+    # in its name is followed by an @ before the first slash
+    return None if "." in scheme and _PASSWORD_NEXT.match(text, m.end()) else scheme
 
 
 def _authority_tokens(candidate: str) -> tuple[str, str]:
@@ -186,6 +191,12 @@ def parse_url(raw: str, *, defanged: bool = True) -> ParsedUrl | ParseFailure:
     text = fanged
 
     scheme = _scheme_of(text)
+    if scheme is None and text and unicodedata.category(text[0]) == "Cf":
+        # pasted with a zero-width character in front: without this, `https` would become the host
+        flags.add(UrlFlag.INVISIBLE_CHARS)
+        start = next((i for i, c in enumerate(text) if unicodedata.category(c) != "Cf"), len(text))
+        text = text[start:]
+        scheme = _scheme_of(text)
     if scheme is None:
         flags.add(UrlFlag.SCHEME_ASSUMED)
         body = text.lstrip("/\\")

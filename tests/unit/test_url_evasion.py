@@ -6,6 +6,7 @@ page and the rule no longer saw it. Reserved hosts only; nothing is fetched."""
 import pytest
 
 from core.detection.engine import analyze_url
+from core.urls.parse import UrlFlag
 
 
 def rules(url: str) -> set[str]:
@@ -98,3 +99,39 @@ def test_a_brand_with_lookalike_letters_is_seen(host: str) -> None:
 )
 def test_ordinary_accented_names_are_not(host: str) -> None:
     assert "url.homograph_brand" not in rules(f"https://{host}/")
+
+
+# ---- an address without a scheme, and one pasted with an invisible character ---------------------
+
+
+@pytest.mark.parametrize("raw", ["www.paypal.com:x@evil.test/login", "paypal.com:443@evil.test"])
+def test_a_password_after_a_name_with_dots_is_not_a_scheme(raw: str) -> None:
+    a = analyze_url(raw)
+    assert a.url is not None and a.url.host == "evil.test" and a.url.scheme == "https"
+    assert "url.userinfo_deception" in {s.rule_id for s in a.verdict.signals}
+
+
+@pytest.mark.parametrize(
+    ("raw", "scheme"),
+    [
+        ("com.example.app:/oauth?code=a@b", "com.example.app"),  # a phone app's own scheme
+        ("mailto:a@example.test", "mailto"),
+        ("sip:a@example.test", "sip"),
+        ("http.://com/x@y", "http."),
+    ],
+)
+def test_real_schemes_are_still_schemes(raw: str, scheme: str) -> None:
+    a = analyze_url(raw)
+    assert a.url is not None and a.url.scheme == scheme
+
+
+@pytest.mark.parametrize("before", ["\u200b", "\ufeff", "\u202a\u200b", " \u200b"])
+def test_an_invisible_character_in_front_does_not_change_the_host(before: str) -> None:
+    a = analyze_url(before + "https://paypal-login.test/x")
+    assert a.url is not None and a.url.normalized == "https://paypal-login.test/x"
+    assert a.url.has(UrlFlag.INVISIBLE_CHARS) and not a.url.has(UrlFlag.SCHEME_ASSUMED)
+    assert {"url.combosquat", "url.parser_tricks"} <= {s.rule_id for s in a.verdict.signals}
+
+
+def test_only_invisible_characters_are_not_a_url() -> None:
+    assert analyze_url("\u200b\u200b").url is None
