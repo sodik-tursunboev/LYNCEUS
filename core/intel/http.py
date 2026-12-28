@@ -22,6 +22,9 @@ USER_AGENT = "lynceus-local/0.1"
 # httpx logs every request URL at INFO, and some providers carry the API key in the URL path.
 for _noisy in ("httpx", "httpcore"):
     logging.getLogger(_noisy).setLevel(logging.WARNING)
+# One layer at most, of the kinds that grow a thousandfold at worst: a piece of the reply is
+# unpacked before its size is known, so a body packed twice would take the memory first.
+_ENCODINGS = frozenset({"", "identity", "gzip", "deflate"})
 _RETRY_AFTER = re.compile(r"^\d{1,6}$")
 
 
@@ -69,6 +72,8 @@ async def fetch(
         async with client.stream(
             method, url, headers=headers, params=params, json=json_body, extensions=extensions
         ) as response:
+            if response.headers.get("content-encoding", "").strip().lower() not in _ENCODINGS:
+                raise FetchError("unexpected content encoding")
             declared = response.headers.get("content-length", "")
             if declared.isdigit() and int(declared) > max_bytes:
                 raise FetchError("response too large")
