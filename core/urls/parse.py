@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.urls import psl
 
-MAX_URL_LEN = 8192  # characters; longer input is UNKNOWN(url_too_long), not an error
+MAX_URL_LEN = 8192  # characters; of a longer input only the start is judged (parse_start)
 
 _NEEDS_HOST = frozenset({"http", "https", "ftp", "ws", "wss"})
 _KNOWN_NO_SLASHES = frozenset(  # schemes that are valid without "//"
@@ -41,6 +41,7 @@ _KNOWN_NO_SLASHES = frozenset(  # schemes that are valid without "//"
 _DANGEROUS = frozenset({"javascript", "data", "vbscript", "file", "blob"})
 _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*):")
 _PORT_NEXT = re.compile(r"\d{1,5}(?:[/\\?#]|$)")
+_PASSWORD_NEXT = re.compile(r"[^/\\?#]*@")
 _DOUBLE_ENCODED = re.compile(r"%25[0-9A-Fa-f]{2}")
 _REFANG_SCHEME = re.compile(r"(?i)^hxxp(s?)(?=[\[:])")
 _REFANG_TOKEN = re.compile(r"(?i)\[(?:\.|dot|:|://|/|@|at)\]|\((?:\.|dot)\)|\{(?:\.|dot)\}")
@@ -140,7 +141,11 @@ def _scheme_of(text: str) -> str | None:
     scheme = m.group(1).lower()
     if scheme in _NEEDS_HOST or scheme in _KNOWN_NO_SLASHES:
         return scheme
-    return None if _PORT_NEXT.match(text, m.end()) else scheme  # name:8080 is host:port
+    if _PORT_NEXT.match(text, m.end()):
+        return None  # name:8080 is host:port
+    # `www.paypal.com:x@evil.example/` is user:password@host to an address bar; no scheme with a dot
+    # in its name is followed by an @ before the first slash
+    return None if "." in scheme and _PASSWORD_NEXT.match(text, m.end()) else scheme
 
 
 def _authority_tokens(candidate: str) -> tuple[str, str]:
@@ -162,7 +167,9 @@ def _authority_tokens(candidate: str) -> tuple[str, str]:
     return host, port
 
 
-def parse_url(raw: str) -> ParsedUrl | ParseFailure:
+def parse_url(raw: str, *, defanged: bool = True) -> ParsedUrl | ParseFailure:
+    """`defanged=False`: the input is an address a server sent, not text a person may have defanged,
+    so `(.)` in its path stays as it is and the request goes where a browser's would."""
     if len(raw) > MAX_URL_LEN:
         return _fail(FailReason.TOO_LONG, f"input exceeds {MAX_URL_LEN} characters")
     flags: set[UrlFlag] = set()
@@ -178,12 +185,18 @@ def parse_url(raw: str) -> ParsedUrl | ParseFailure:
     if not text:
         return ParseFailure(reason=FailReason.EMPTY, detail="no URL in input")
 
-    fanged = refang(text)
+    fanged = refang(text) if defanged else text
     if fanged != text:
         flags.add(UrlFlag.REFANGED)
     text = fanged
 
     scheme = _scheme_of(text)
+    if scheme is None and text and unicodedata.category(text[0]) == "Cf":
+        # pasted with a zero-width character in front: without this, `https` would become the host
+        flags.add(UrlFlag.INVISIBLE_CHARS)
+        start = next((i for i, c in enumerate(text) if unicodedata.category(c) != "Cf"), len(text))
+        text = text[start:]
+        scheme = _scheme_of(text)
     if scheme is None:
         flags.add(UrlFlag.SCHEME_ASSUMED)
         body = text.lstrip("/\\")
@@ -292,3 +305,18 @@ def parse_url(raw: str) -> ParsedUrl | ParseFailure:
         private_suffix=private,
         flags=tuple(sorted(flags)),
     )
+
+
+_HOST_ENDS = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.\-]*:)?+[/\\]*+[^/\\?#]*[/\\?#]")
+
+
+def parse_start(raw: str) -> ParsedUrl | ParseFailure:
+    """The first MAX_URL_LEN characters of a longer input, when the whole host is among them. A
+    browser opens an address padded to any length, so refusing to look would let padding hide it.
+    What a browser drops (outer spaces, tabs, line breaks) is dropped before the cut."""
+    text = raw.strip(_C0_AND_SPACE)
+    for c in "\t\n\r":
+        text = text.replace(c, "")
+    if len(text) > MAX_URL_LEN and not _HOST_ENDS.match(text, 0, MAX_URL_LEN):
+        return _fail(FailReason.TOO_LONG, f"input exceeds {MAX_URL_LEN} characters")
+    return parse_url(text[:MAX_URL_LEN])

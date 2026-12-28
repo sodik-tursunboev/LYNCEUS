@@ -20,7 +20,16 @@ from core.contracts import (
 )
 from core.explain.composer import compose
 from core.risk.scoring import Scored, score
-from core.urls.parse import HostKind, ParsedUrl, ParseFailure, UrlFlag, parse_url
+from core.urls.parse import (
+    MAX_URL_LEN,
+    FailReason,
+    HostKind,
+    ParsedUrl,
+    ParseFailure,
+    UrlFlag,
+    parse_start,
+    parse_url,
+)
 from rules.url import RULES
 from rules.url.content import hands_over_control
 from rules.url.data import lists, official_domains, ruleset_version, scoring
@@ -49,13 +58,13 @@ class UrlAnalysis(BaseModel):
     url: ParsedUrl | None  # None when the input could not be parsed
     verdict: Verdict
     evidence: tuple[Evidence, ...]
-    reason: str | None = None
+    reason: str | None = None  # with a url set: "too_long", and `url` is only the input's start
 
     def report(self) -> UrlReport:
         return UrlReport(
             verdict=self.verdict,
             evidence=self.evidence,
-            normalized_url=self.url.normalized if self.url else None,
+            normalized_url=self.url.normalized if self.url and not self.reason else None,
             flags=self.url.flags if self.url else (),
             reason=self.reason,
         )
@@ -141,6 +150,9 @@ def analyze_url(raw: str, artifact_id: UUID | None = None) -> UrlAnalysis:
     digest = hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest()
     try:
         parsed = parse_url(raw)
+        cut = isinstance(parsed, ParseFailure) and parsed.reason is FailReason.TOO_LONG
+        if cut:
+            parsed = parse_start(raw)
         if isinstance(parsed, ParseFailure):
             why = f"Not analysed ({parsed.reason.value}): {parsed.detail}. {_NOT_SAFE}"
             return _unscored(aid, digest, VerdictState.UNKNOWN, why, parsed.reason.value.lower())
@@ -148,13 +160,17 @@ def analyze_url(raw: str, artifact_id: UUID | None = None) -> UrlAnalysis:
         if parsed.has(UrlFlag.REFANGED):
             note = "the input was defanged; it was restored before analysis"
             evidence.append(Evidence(kind="input_note", summary=note, sha256=digest))
-        allowlisted = _allowlisted(parsed)
+        if cut:
+            note = f"the URL is too long: only its first {MAX_URL_LEN} characters were judged"
+            evidence.append(Evidence(kind="input_note", summary=note, sha256=digest))
+        allowlisted = not cut and _allowlisted(parsed)  # the unread rest may lead elsewhere
         scored = score(signals, allowlisted, scoring())
         why = _explain(scored, signals, allowlisted)
         verdict = _verdict(aid, scored, signals, evidence, why)
         return UrlAnalysis(
-            input_sha256=digest, url=parsed, verdict=verdict, evidence=tuple(evidence)
-        )
+            input_sha256=digest, url=parsed, verdict=verdict, evidence=tuple(evidence),
+            reason=FailReason.TOO_LONG.value.lower() if cut else None,
+        )  # fmt: skip
     except Exception:  # never let a bug read as "no verdict": ERROR is an explicit state
         log.exception("url analysis failed")
         why = f"Analysis failed. {_NOT_SAFE}"
@@ -184,7 +200,7 @@ def rescore(
         return a
     all_signals = [*a.verdict.signals, *signals]
     all_evidence = [*a.evidence, *evidence]
-    allow = _allowlisted(a.url)
+    allow = not a.reason and _allowlisted(a.url)  # an address read only in part is never vouched
     scored = score(all_signals, allow, cfg)
     if (
         confidence_floor is not None
