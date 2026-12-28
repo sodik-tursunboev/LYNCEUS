@@ -68,7 +68,11 @@ def known_suffix(host: str) -> bool:
     rules = _load()
     labels = host.lower().split(".")
     window = labels[-_MAX_RULE_LABELS:]
-    return any(".".join(window[i:]) in rules.plain for i in range(len(window)))
+    # `.np`, `.mm` and five more have only a wildcard rule (`*.np`)
+    return any(
+        ".".join(window[i:]) in rules.plain or ".".join(window[i + 1 :]) in rules.wildcard
+        for i in range(len(window))
+    )
 
 
 def lookup(host: str) -> Match:
