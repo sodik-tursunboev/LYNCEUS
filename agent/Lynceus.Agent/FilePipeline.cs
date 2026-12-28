@@ -24,6 +24,8 @@ public sealed class FilePipeline : IDisposable
     private static readonly string[] TemporaryExtensions =
         [".crdownload", ".tmp", ".part", ".partial", ".download", ".opdownload", ".!ut", ".bc!"];
 
+    private const int OfficeOwnerFileBytes = 165;
+
     private static readonly TimeSpan CheckpointMargin = TimeSpan.FromMinutes(2);
 
     private readonly AgentConfig config;
@@ -70,6 +72,13 @@ public sealed class FilePipeline : IDisposable
         || name.StartsWith("~$", StringComparison.Ordinal)
         || name.EndsWith('~')
         || TemporaryExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A file to leave alone for now. Office's owner file ("~$name", the user's name and nothing else) is never
+    /// larger than 165 bytes: a bigger file with that name is a download like any other and is judged.
+    /// </summary>
+    private static bool IsUnfinished(string name, long size) =>
+        IsTemporaryName(name) && !(size > OfficeOwnerFileBytes && name.StartsWith("~$", StringComparison.Ordinal) && !IsTemporaryName(name.TrimStart('~', '$')));
 
     public static string EventId(string path, long size, long modifiedTicks)
     {
@@ -256,7 +265,8 @@ public sealed class FilePipeline : IDisposable
             return;
         }
 
-        if (IsTemporaryName(Path.GetFileName(full)))
+        var name = Path.GetFileName(full);
+        if (IsUnfinished(name, long.MaxValue))
         {
             return;
         }
@@ -270,6 +280,11 @@ public sealed class FilePipeline : IDisposable
 
         var entry = new Pending(now);
         var (size, modified) = Sample(full);
+        if (IsUnfinished(name, size))
+        {
+            return;
+        }
+
         if (size >= 0 && spool.Knows(EventId(full, size, modified)))
         {
             return; // seen before, unchanged
@@ -428,7 +443,7 @@ public sealed class FilePipeline : IDisposable
         {
             foreach (var file in Walk(folder))
             {
-                if (!IsTemporaryName(file.Name) && (file.LastWriteTimeUtc >= since || file.CreationTimeUtc >= since))
+                if (!IsUnfinished(file.Name, file.Length) && (file.LastWriteTimeUtc >= since || file.CreationTimeUtc >= since))
                 {
                     found.Add(file);
                 }
@@ -492,11 +507,12 @@ public sealed class FilePipeline : IDisposable
                 using var document = JsonDocument.Parse(File.ReadAllBytes(statePath));
                 if (document.RootElement.TryGetProperty("checkpoint", out var value) && value.TryGetDateTimeOffset(out var at))
                 {
-                    return at;
+                    // a checkpoint ahead of the clock (it was set back since) would hide every file until it catches up
+                    return at <= time.GetUtcNow() ? at : time.GetUtcNow().AddDays(-1);
                 }
             }
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException)
         {
             log.LogWarning("the agent state file could not be read ({Type}); looking back one day", e.GetType().Name);
             return time.GetUtcNow().AddDays(-1);

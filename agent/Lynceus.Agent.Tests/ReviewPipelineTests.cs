@@ -101,6 +101,41 @@ public class ReviewPipelineTests
     }
 
     [Fact]
+    public async Task A_name_that_only_looks_like_an_office_lock_file_is_judged()
+    {
+        using var dir = new TestDir();
+        using var rig = new Rig(dir.Path);
+        rig.Start();
+        rig.Write("~$invoice.docm", new byte[162]); // what Word writes next to an open document
+        rig.Write("~$~$setup.exe", Encoding.ASCII.GetBytes("MZ" + new string('x', 5000)));
+        rig.Write("~$half.crdownload", new byte[5000]); // still being downloaded
+        await Wait.Until(() => rig.Judged == 1, "the program", 5_000);
+        await Task.Delay(300);
+        Assert.Equal("~$~$setup.exe", Assert.Single(rig.Outcomes).Event.Name);
+
+        rig.Pipeline.Rescan(DateTimeOffset.UtcNow.AddMinutes(-5)); // the other way a file is found
+        await Task.Delay(300);
+        Assert.Single(rig.Outcomes);
+    }
+
+    [Theory]
+    [InlineData("ahead of the clock")]
+    [InlineData("[]")]
+    [InlineData("{\"checkpoint\":5}")]
+    public async Task A_checkpoint_that_cannot_be_right_neither_hides_files_nor_stops_the_agent(string state)
+    {
+        using var dir = new TestDir();
+        using var rig = new Rig(dir.Path);
+        Directory.CreateDirectory(rig.Config.ResolvedDataDir);
+        File.WriteAllText(
+            Path.Combine(rig.Config.ResolvedDataDir, "state.json"),
+            state.StartsWith("ahead", StringComparison.Ordinal) ? $$"""{"checkpoint":"{{DateTimeOffset.UtcNow.AddDays(400):O}}"}""" : state);
+        rig.Write("while-stopped.pdf", Pdf);
+        rig.Start();
+        await Wait.Until(() => rig.Judged == 1, "the file that arrived while the agent was off", 5_000);
+    }
+
+    [Fact]
     public async Task A_waiting_file_that_is_locked_for_a_while_is_judged_when_it_is_released()
     {
         using var dir = new TestDir();
