@@ -4,11 +4,12 @@
 `url_host.bin` (one signed 16-bit weight per hashed feature, little-endian; 16-bit changed none of
 93,939 test decisions, 8-bit changed 112) are written by `python -m eval.learn_url` and copied here
 only when the measurement passed the adoption rule (docs/milestones/AI1.md). Without them, or if
-the weights do not match their recorded hash, nothing scores.
+the weights do not match their recorded hash, nothing scores, and the log says so once.
 """
 
 import hashlib
 import json
+import logging
 import math
 import sys
 import threading
@@ -19,6 +20,7 @@ from pathlib import Path
 from core.learn.hostfeatures import BUCKETS, features
 from core.urls.parse import ParsedUrl
 
+log = logging.getLogger(__name__)
 DEFAULT = Path(__file__).parents[2] / "rules" / "learned" / "url_host.json"
 
 
@@ -58,10 +60,14 @@ def load(header: Path) -> HostModel:
     weights.frombytes(raw)
     if sys.byteorder != "little":
         weights.byteswap()
-    return HostModel(
+    model = HostModel(
         version=str(meta["version"]), bias=float(meta["bias"]), weights=weights,
         scale=float(meta["scale"]), threshold=float(meta["threshold"]),
     )  # fmt: skip
+    # JSON may say NaN, and `p < NaN` is false: every domain would be flagged
+    if not (math.isfinite(model.bias) and math.isfinite(model.scale) and 0 < model.threshold <= 1):
+        raise ValueError("the header's numbers are out of range")
+    return model
 
 
 _lock = threading.Lock()
@@ -80,6 +86,7 @@ def current(path: Path = DEFAULT) -> HostModel | None:
         if key not in _loaded:
             try:
                 _loaded[key] = load(path)
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                log.warning("the learned domain model is off: %s", type(e).__name__)
                 _loaded[key] = None
         return _loaded[key]

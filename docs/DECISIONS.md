@@ -240,7 +240,7 @@ Status values: **Accepted** (in force), **Draft: needs human sign-off** (proposa
 - **Confidence:** independent strong categories: 0 or 1 is LOW, 2 is MEDIUM, 3 or more is HIGH.
 - **Recommended response (SPEC §8):** MALICIOUS is BLOCK, SUSPICIOUS is WARN, otherwise NONE. Applied response is always NONE in M1.
 - **Failures:** unparseable or oversize input is UNKNOWN with the reason in the explanation; an internal exception is ERROR. Neither carries a score.
-- **Versions:** every verdict has `engine_version` and `ruleset_version` (semver plus a hash of `scoring.toml`, `brands.toml`, `lists.toml` and `confusables.txt`).
+- **Versions:** every verdict has `engine_version` and `ruleset_version` (semver plus a hash of `scoring.toml`, `brands.toml`, `lists.toml`, `confusables.txt` and the learned domain model's two files, or their absence).
 - **Config:** weights, caps and thresholds live in `rules/url/scoring.toml`, TOML read with the standard library. Tune on the dev split only.
 - **ATT&CK tags** were checked on attack.mitre.org against v20. URL rules use T1566.002 (Spearphishing Link), credential rules T1598.003 (Phishing for Information: Spearphishing Link), dangerous-scheme rules T1204.001 (User Execution: Malicious Link). T1583.001 (acquiring domains) happens before a URL arrives, so no rule claims to detect it.
 - **Known limits:** brand data is unverified general knowledge. Edit-distance matching will flag some ordinary words; `not_typos` and `fuzzy = false` handle the ones we know about.

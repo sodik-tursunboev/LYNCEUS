@@ -11,6 +11,10 @@ from typing import Any
 HERE = Path(__file__).parent
 CONFUSABLES = HERE / "data" / "confusables.txt"
 _HASHED = ("scoring.toml", "brands.toml", "lists.toml", "data/confusables.txt")
+_LEARNED = (
+    "../learned/url_host.json",
+    "../learned/url_host.bin",
+)  # optional: without them, rules only
 
 
 @dataclass(frozen=True)
@@ -73,4 +77,7 @@ def ruleset_version() -> str:
     h = hashlib.sha256()
     for name in _HASHED:
         h.update((HERE / name).read_bytes())
+    for name in _LEARNED:
+        path = HERE / name
+        h.update(path.read_bytes() if path.is_file() else b"absent")
     return f"{scoring()['ruleset']['version']}+{h.hexdigest()[:12]}"
