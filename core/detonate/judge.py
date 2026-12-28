@@ -11,6 +11,7 @@ from typing import Any
 from core.contracts import Evidence, Signal
 from core.detection.engine import UrlAnalysis, _allowlisted, analyze_url, rescore
 from core.detonate.models import PageReport
+from core.risk.correlate import listing_floor
 from rules.intel.data import merged_scoring
 from rules.page import evaluate, ruleset_version, scoring
 
@@ -104,6 +105,7 @@ def judge(
         cfg=merged(),
         note=note,
         version_suffix=f"page.{ruleset_version()}",
+        confidence_floor=listing_floor(start.verdict.signals),
         engine_suffix="page",
         not_safe=NOT_SAFE,
     )

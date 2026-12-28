@@ -102,12 +102,18 @@ def provider_note(outcome: IntelOutcome) -> str:
     return " Providers: " + "; ".join(parts) + "."
 
 
+def listing_floor(signals: list[Signal]) -> Confidence | None:
+    """The exact address on a list is HIGH confidence (owner's decision D3), and stays so however
+    many times the verdict is scored again."""
+    exact = any(s.rule_id.startswith("intel.") and s.rule_id.endswith(".url") for s in signals)
+    return Confidence.HIGH if exact else None
+
+
 def correlate(local: UrlAnalysis, outcome: IntelOutcome) -> UrlAnalysis:
     if local.url is None or not outcome.results:
         return local  # nobody was asked: the verdict stays exactly the local one
     results: list[ProviderResult] = outcome.provider_results
     signals, evidence = _signals(outcome, local.url.url_sha256)
-    exact = any(s.rule_id.endswith(".url") for s in signals)
     return rescore(
         local,
         signals,
@@ -116,5 +122,5 @@ def correlate(local: UrlAnalysis, outcome: IntelOutcome) -> UrlAnalysis:
         cfg=merged_scoring(),
         note=provider_note(outcome),
         version_suffix=f"intel.{ruleset_version()}",
-        confidence_floor=Confidence.HIGH if exact else None,
+        confidence_floor=listing_floor(signals),
     )
