@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -28,7 +29,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, sta
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, make_url
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -65,6 +66,10 @@ from core.urls.parse import ParsedUrl, parse_url
 log = logging.getLogger(__name__)
 EMAIL_PATH = "/v1/emails/analyze"
 FILE_PATH = "/v1/files/analyze"
+# how long a finished verdict waits to be stored: the browser gives up after 6 s in all, the agent
+# after 90 s, and a file's quarantine can only be proposed for a stored verdict
+STORE_URL_SECONDS, STORE_SECONDS = 2.0, 15.0
+CONNECT_SECONDS = 5  # for a database that accepts a connection and then says nothing
 _MESSAGE_TYPES = ("message/rfc822", "application/octet-stream")
 
 
@@ -328,6 +333,17 @@ def _auto_opener(
     return AutoOpener(open_page, record, sources=sources)
 
 
+def _engine(url: str) -> Engine:
+    """psycopg waits 130 s for a server that accepts and stays silent (a paused container), unless
+    the URL sets `connect_timeout` itself."""
+    parsed = make_url(url)
+    silent = parsed.get_backend_name() == "postgresql" and "connect_timeout" not in parsed.query
+    return create_engine(
+        url, pool_pre_ping=True, hide_parameters=True,
+        connect_args={"connect_timeout": CONNECT_SECONDS} if silent else {},
+    )  # fmt: skip
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     configure(settings.log_level)
@@ -400,13 +416,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     token = settings.api_token.get_secret_value().encode() if settings.api_token else None
-    db = (
-        create_engine(
-            settings.database_url.get_secret_value(), pool_pre_ping=True, hide_parameters=True
-        )
-        if settings.database_url
-        else None
-    )
+    db = _engine(settings.database_url.get_secret_value()) if settings.database_url else None
+    # a few threads of their own: saves that hang must not use up the ones that answer requests
+    store_threads = ThreadPoolExecutor(4, "store")
+
+    async def stored(save: Callable[..., None], *args: object, wait: float = STORE_SECONDS) -> bool:
+        """Save one analysis. False when storage is off, fails or is too slow: that must never cost
+        the caller the verdict (a slow save may still land after the answer)."""
+        if db is None:
+            return False
+        loop = asyncio.get_running_loop()
+        try:
+            job = loop.run_in_executor(store_threads, partial(save, db, *args))
+            await asyncio.wait_for(job, wait)
+            return True
+        except TimeoutError:
+            log.warning("storage did not answer in time; the verdict was given without it")
+        except Exception:
+            log.exception("could not persist an analysis")
+        return False
+
     opener = _auto_opener(settings, db, lambda *a: write_audit(*a))  # DA1 P3; None unless enabled
     on_link = (
         (lambda url: opener.consider_link(url, "mail"))
@@ -552,7 +581,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         x_lynceus_source: Annotated[str | None, Header()] = None,
     ) -> AnalyzeResponse:
         analysis, outcome = await analyze_with_intel(request.url, intel)
-        persisted = False
         # the browser extension says so; anything else is recorded as a plain API call
         source = EventSource.BROWSER if x_lynceus_source == "BROWSER" else EventSource.API
         wait: int | None = None
@@ -566,12 +594,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else:
                 opener.consider(request.url, analysis, "browser")
                 wait = opener.eta(analysis)
-        if db is not None:
-            try:
-                await run_in_threadpool(save_analysis, db, analysis, source)
-                persisted = True
-            except Exception:  # a storage failure must not cost the caller the verdict
-                log.exception("could not persist analysis")
+        persisted = await stored(save_analysis, analysis, source, wait=STORE_URL_SECONDS)
         skipped = [Skipped(provider=n, reason=why) for n, why in outcome.skipped]
         report = analysis.report().model_dump()
         anatomy = anatomy_of(analysis.url)
@@ -602,13 +625,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             write_audit, "url.detonate", "url",
             {"by": "user" if caller == "console" else "agent", "page": page.status},
         )  # fmt: skip
-        persisted = False
-        if db is not None:
-            try:
-                await run_in_threadpool(save_analysis, db, analysis, EventSource.API)
-                persisted = True
-            except Exception:  # a storage failure must not cost the caller the verdict
-                log.exception("could not persist analysis")
+        persisted = await stored(save_analysis, analysis, EventSource.API)
         summary = await run_in_threadpool(page_summary, page)
         return DetonateResponse(
             **analysis.report().model_dump(), persisted=persisted,
@@ -663,13 +680,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             analysis = await advisor.advise_message(analysis, raw)
         if brain is not None:  # AI1 P5: checked findings only, never lower
             analysis = await brain.mail(analysis, raw)
-        persisted = False
-        if db is not None:
-            try:
-                await run_in_threadpool(save_email_analysis, db, analysis, EventSource.API)
-                persisted = True
-            except Exception:  # a storage failure must not cost the caller the verdict
-                log.exception("could not persist message analysis")
+        persisted = await stored(save_email_analysis, analysis, EventSource.API)
         return EmailResponse(**analysis.report.model_dump(), persisted=persisted)
 
     async def _file_verdict(
@@ -712,13 +723,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             parser_slots.release()
         if advisor is not None and data is not None:  # advice only, never raises (see above)
             analysis = await advisor.advise_file(analysis, data)
-        persisted = False
-        if db is not None:
-            try:
-                await run_in_threadpool(save_file_analysis, db, analysis, EventSource.AGENT)
-                persisted = True
-            except Exception:  # a storage failure must not cost the caller the verdict
-                log.exception("could not persist file analysis")
+        persisted = await stored(save_file_analysis, analysis, EventSource.AGENT)
         action_id: uuid.UUID | None = None
         allowed = False
         if persisted and db is not None:
