@@ -51,3 +51,13 @@ def test_the_password_part_never_reaches_the_evidence() -> None:
     assert "url.userinfo_deception" in {s.rule_id for s in a.verdict.signals}
     assert "secretmark" not in str(a.verdict.model_dump()).lower()
     assert all("secretmark" not in e.summary.lower() for e in a.evidence)
+
+
+# ---- a login page whose name is percent-encoded --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path", ["l%6Fgin", "%6cogin.php", "wp-content/sec%75re.html", "x%2Flogin"]
+)
+def test_a_login_path_is_read_decoded(path: str) -> None:
+    assert "url.login_path" in rules(f"https://evil.test/{path}")

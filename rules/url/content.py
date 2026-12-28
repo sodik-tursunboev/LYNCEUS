@@ -263,7 +263,7 @@ def login_path(u: ParsedUrl) -> str | None:
     if u.host is None or _official(u):
         return None
     words = lists()["login_words"]
-    parts = [p for p in u.path.lower().split("/") if p]
+    parts = [p for p in unquote(u.path).lower().split("/") if p]  # `/l%6Fgin` opens /login
     if not parts:
         return None
     stem = parts[-1].rsplit(".", 1)[0]
