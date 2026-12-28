@@ -162,7 +162,9 @@ def _authority_tokens(candidate: str) -> tuple[str, str]:
     return host, port
 
 
-def parse_url(raw: str) -> ParsedUrl | ParseFailure:
+def parse_url(raw: str, *, defanged: bool = True) -> ParsedUrl | ParseFailure:
+    """`defanged=False`: the input is an address a server sent, not text a person may have defanged,
+    so `(.)` in its path stays as it is and the request goes where a browser's would."""
     if len(raw) > MAX_URL_LEN:
         return _fail(FailReason.TOO_LONG, f"input exceeds {MAX_URL_LEN} characters")
     flags: set[UrlFlag] = set()
@@ -178,7 +180,7 @@ def parse_url(raw: str) -> ParsedUrl | ParseFailure:
     if not text:
         return ParseFailure(reason=FailReason.EMPTY, detail="no URL in input")
 
-    fanged = refang(text)
+    fanged = refang(text) if defanged else text
     if fanged != text:
         flags.add(UrlFlag.REFANGED)
     text = fanged

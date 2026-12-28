@@ -79,12 +79,17 @@ Resolve = Callable[[str], Awaitable[list[str]]]
 Connect = Callable[[Target], Awaitable[Reply]]
 
 
+def _port(u: ParsedUrl) -> int:
+    default = 443 if u.scheme == "https" else 80
+    return default if u.port is None else u.port  # `:0` is a port, and not an allowed one
+
+
 def _refusal(u: ParsedUrl) -> str | None:
     if u.scheme not in ("http", "https"):
         return "scheme not allowed"
     if u.has(UrlFlag.USERINFO):
         return "credentials in the URL"
-    if (u.port or (443 if u.scheme == "https" else 80)) not in ALLOWED_PORTS:
+    if _port(u) not in ALLOWED_PORTS:
         return "port not allowed"
     host = u.host or ""
     if u.host_kind is HostKind.DOMAIN and ("." not in host or host.endswith(_INTERNAL_NAMES)):
@@ -135,7 +140,7 @@ async def _walk(
     seen: set[str] = set()
     current = url
     while True:
-        u = parse_url(current)
+        u = parse_url(current, defanged=not hops)
         if not isinstance(u, ParsedUrl):
             return Chain(Outcome.INVALID, "not a valid URL", tuple(hops))
         refused = _refusal(u)  # first: javascript:, file: and data: have no host to look at
@@ -151,7 +156,7 @@ async def _walk(
 
         try:
             addresses = [u.ip_address] if u.ip_address else await resolve(u.host)
-        except OSError:
+        except (OSError, UnicodeError):  # UnicodeError: a label DNS cannot carry (empty, over 63)
             return Chain(Outcome.FAILED, "host name did not resolve", tuple(hops))
         if not addresses:
             return Chain(Outcome.FAILED, "host name did not resolve", tuple(hops))
@@ -159,10 +164,9 @@ async def _walk(
             return Chain(Outcome.BLOCKED, "address is not public", tuple(hops))
 
         ip = addresses[0]
-        port = u.port or (443 if u.scheme == "https" else 80)
         path = u.path + (f"?{u.query}" if u.query else "")
         try:
-            reply = await connect(Target(u.scheme, ip, port, u.host, path))
+            reply = await connect(Target(u.scheme, ip, _port(u), u.host, path))
         except (httpx.HTTPError, httpx.InvalidURL, OSError):
             return Chain(Outcome.FAILED, "connection failed", tuple(hops))
         hops.append(Hop(u.host, ip, reply.status))
