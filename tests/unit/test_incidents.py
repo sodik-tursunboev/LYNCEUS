@@ -220,9 +220,10 @@ def test_the_downloads_origin_reads_the_hosts_stored_verdict(engine: Engine) -> 
     assert origin(judge("paypal-login-secure.test", engine)) is not None
     assert "address Lynceus calls" in origin(judge("paypal-login-secure.test", engine)).description
 
-    # only the latest verdict counts: a later one that does not flag ends it
+    # only an address's latest verdict counts: a later one that does not flag ends it
+    # (another address on the host does not: tests/unit/test_origin_standing.py)
     s.click(at(1), "https://later.site.test/a", M, page)
-    s.click(at(2), "https://later.site.test/b", U)
+    s.click(at(2), "https://later.site.test/a", U)
     assert origin(judge("later.site.test", engine)) is None
     # a verdict about a file from that host says nothing about the host
     s.download(at(3), "fileonly.site.test", "other", M, page)
