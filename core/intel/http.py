@@ -36,9 +36,17 @@ class Fetched:
     body: bytes
 
 
-def make_client(transport: httpx.AsyncBaseTransport | None = None, timeout: float = 10.0) -> Client:
+def make_client(
+    transport: httpx.AsyncBaseTransport | None = None,
+    timeout: float = 10.0,
+    *,
+    trust_env: bool = True,
+) -> Client:
+    """`trust_env=False`: ignore the proxy set in the environment or in Windows' own settings. A
+    client that must only ever talk to this computer needs it: the proxy would get the request."""
     return Client(
         transport=transport,
+        trust_env=trust_env,
         follow_redirects=False,
         timeout=httpx.Timeout(timeout),
         headers={"User-Agent": USER_AGENT},
