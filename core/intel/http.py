@@ -9,7 +9,9 @@ import asyncio
 import logging
 import re
 import socket
-from collections.abc import Mapping
+import ssl
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -44,17 +46,37 @@ def make_client(
     timeout: float = 10.0,
     *,
     trust_env: bool = True,
+    verify: ssl.SSLContext | bool = True,
 ) -> Client:
     """`trust_env=False`: ignore the proxy set in the environment or in Windows' own settings. A
     client that must only ever talk to this computer needs it: the proxy would get the request."""
     return Client(
         transport=transport,
         trust_env=trust_env,
+        verify=verify,
         follow_redirects=False,
         timeout=httpx.Timeout(timeout),
         headers={"User-Agent": USER_AGENT},
         limits=httpx.Limits(max_connections=10, max_keepalive_connections=4),
     )
+
+
+class PerRequestClient(Client):
+    """A new client and connection for every request, for providers asked from more than one event
+    loop (links from messages are looked up in worker threads, each with a loop of its own): a
+    connection belongs to the loop that opened it and fails, or is closed, in any other."""
+
+    def __init__(self) -> None:
+        self._tls = httpx.create_ssl_context()  # reading the certificates once is enough
+        super().__init__(verify=self._tls)
+
+    @asynccontextmanager
+    async def stream(self, *args: Any, **kwargs: Any) -> AsyncIterator[httpx.Response]:
+        async with (
+            make_client(verify=self._tls) as one,
+            one.stream(*args, **kwargs) as response,
+        ):
+            yield response
 
 
 async def fetch(

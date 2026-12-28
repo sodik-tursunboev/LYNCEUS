@@ -147,6 +147,8 @@ class Rdap:
         self._lock = asyncio.Lock()
 
     async def _servers(self) -> dict[str, str]:
+        if self._table and self.clock() < self._expires:
+            return self._table  # without the lock, which cannot be waited for across event loops
         async with self._lock:
             if self._table and self.clock() < self._expires:
                 return self._table
@@ -203,7 +205,7 @@ class Rdap:
         """The address to connect to: every address the name has must be public, or none is used."""
         try:
             addresses = await self.resolve(host)
-        except OSError:
+        except (OSError, UnicodeError):  # UnicodeError: a name that cannot be written as one
             raise ProviderUnavailable("the registry's name does not resolve") from None
         if not addresses or not all(is_public(a) for a in addresses):
             raise ProviderError("the registry's name resolves to an address that is not public")
