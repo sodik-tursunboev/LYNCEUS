@@ -302,6 +302,12 @@ async def _download(client: Client, spec: FeedSpec, url: str, headers: dict[str,
     raise FetchError("too many redirects")
 
 
+def _read(spec: FeedSpec, body: bytes) -> tuple[set[str], set[str], str]:
+    """The list's URL hashes and hosts, and the hash of the expanded download."""
+    expanded = spec.expand(body, spec.max_expanded)
+    return *_index(spec, expanded), hashlib.sha256(expanded).hexdigest()
+
+
 def _index(spec: FeedSpec, expanded: bytes) -> tuple[set[str], set[str]]:
     urls: set[str] = set()
     hosts: set[str] = set()
@@ -347,8 +353,8 @@ async def sync(
             store.touch(spec.name, now)
             return SyncOutcome(spec.name, "not_modified", current.meta.entries, "unchanged")
         check_status(got)
-        expanded = spec.expand(got.body, spec.max_expanded)
-        urls, hosts = _index(spec, expanded)
+        # seconds of work on a large list, in a thread: the core answers browser checks meanwhile
+        urls, hosts, digest = await asyncio.to_thread(_read, spec, got.body)
     except ProviderError as e:  # includes FetchError; reasons are fixed text
         return SyncOutcome(spec.name, "error", 0, e.reason)
     except ProviderRateLimited:
@@ -369,7 +375,7 @@ async def sync(
         fetched_at=now,
         entries=len(urls),
         source=urlsplit(url).hostname or "",
-        sha256=hashlib.sha256(expanded).hexdigest(),
+        sha256=digest,
         etag=got.headers.get("etag"),
         last_modified=got.headers.get("last-modified"),
     )
