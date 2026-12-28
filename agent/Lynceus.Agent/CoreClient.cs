@@ -41,7 +41,15 @@ public sealed record FileVerdict(
 /// <summary>A response the core proposed or recorded for one file (no path: the core never has it).</summary>
 public sealed record ActionInfo(Guid Id, string State, string FileRef, string Sha256);
 
-public sealed record CoreResult(CoreStatus Status, FileVerdict? Verdict = null, string Detail = "");
+public sealed record CoreResult(CoreStatus Status, FileVerdict? Verdict = null, string Detail = "")
+{
+    /// <summary>
+    /// The core took this request and failed on it (a server error, no answer in time, a connection cut mid-answer),
+    /// as opposed to not being there, being busy or refusing the token: sent again, it may well fail again.
+    /// </summary>
+    public bool FailedOnRequest => Status == CoreStatus.Unavailable
+        && (Detail is CoreClient.Timeout or CoreClient.AnswerCut || (Detail.StartsWith("HTTP ", StringComparison.Ordinal) && Detail is not ("HTTP 429" or "HTTP 503")));
+}
 
 public sealed record FlaggedMail(double At, string State, int? Score, IReadOnlyList<string> Rules);
 
@@ -59,6 +67,8 @@ public sealed record OverrideResult(CoreStatus Status, DateTimeOffset? ExpiresAt
 /// </summary>
 public sealed class CoreClient(HttpClient http, Func<string?> token, bool verifyCore = true)
 {
+    internal const string Timeout = "timeout";
+    internal const string AnswerCut = "answer_cut";
     private const int MaxResponseBytes = 1024 * 1024;
     private const long ProofValidMillis = 30_000;
     private long verifiedUntil;
@@ -360,6 +370,11 @@ public sealed class CoreClient(HttpClient http, Func<string?> token, bool verify
 
             return read;
         }
+        catch (Exception e) when (e is IOException or HttpRequestException { HttpRequestError: not HttpRequestError.ConnectionError, InnerException: IOException })
+        {
+            Interlocked.Exchange(ref verifiedUntil, 0);
+            return (CoreStatus.Unavailable, null, AnswerCut); // it was there and went away while working on this
+        }
         catch (HttpRequestException e)
         {
             Interlocked.Exchange(ref verifiedUntil, 0);
@@ -367,7 +382,8 @@ public sealed class CoreClient(HttpClient http, Func<string?> token, bool verify
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return (CoreStatus.Unavailable, null, "timeout");
+            Interlocked.Exchange(ref verifiedUntil, 0);
+            return (CoreStatus.Unavailable, null, Timeout);
         }
     }
 
@@ -413,7 +429,7 @@ public sealed class CoreClient(HttpClient http, Func<string?> token, bool verify
             Interlocked.Exchange(ref verifiedUntil, Environment.TickCount64 + ProofValidMillis);
             return true;
         }
-        catch (Exception e) when (e is HttpRequestException or JsonException or FormatException or InvalidOperationException
+        catch (Exception e) when (e is HttpRequestException or IOException or JsonException or FormatException or InvalidOperationException
             || (e is OperationCanceledException && !ct.IsCancellationRequested))
         {
             return false;
