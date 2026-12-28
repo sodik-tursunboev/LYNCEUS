@@ -56,6 +56,12 @@ NOT_VOUCHED = [
     G + "x=" + b64("https://evil.test/\u00e9"),
     G + "x=" + b64("https%3a%2f%2fevil.test%2flogin"),
     G + "x=a1" + b64("https://evil.test/login"),
+    # not at the start of the value: another separator, JSON, a character a redirector may trim
+    G + "a=1;q=https://evil.test/x",
+    G + "q=%7B%22u%22:%22https://evil.test%22%7D",
+    G + "q=%E2%80%8Bhttps://evil.test/x",
+    G + "q=https://www.google.com/%20https://evil.test/x",
+    G + "q=intent://evil.test/x",
     # an address in the path
     "https://www.google.com/amp/evil.test/x",
     "https://www.google.com/amp/s/evil%2Etest/x",

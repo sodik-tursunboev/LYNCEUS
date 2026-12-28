@@ -17,8 +17,8 @@ _MAX_LAYERS = 4  # encodings peeled off one value, and redirects followed inside
 _BASE64 = re.compile(r"[A-Za-z0-9+/_-]{12,}={0,2}")
 _BASE64_HTTP = "aHR0c"  # how "http:" and "https:" start in base64
 _ABSOLUTE = re.compile(r"(https?):([/\\]*)|[/\\]{2}", re.I)
-_AMP = re.compile(r"/+amp/(?:s/)?[^/]+\.[^/]+", re.I)
-_WEB_ADDRESS = re.compile(r"https?:/", re.I)
+_AMP = re.compile(r"/+amp/+(?:s/+)?[^/]+\.[^/]+", re.I)
+_WEB_ADDRESS = re.compile(r"[a-z][a-z0-9+.-]{0,15}:[/\\]", re.I)  # bounded: it is searched for
 _EDGES = "".join(map(chr, range(0x21)))  # what a browser trims from both ends of a URL
 _VANISHES = dict.fromkeys(map(ord, "\t\n\r"))  # and what it drops inside one
 _DOUBLE_ENCODED = re.compile(r"%25[0-9A-Fa-f]{2}")
@@ -115,6 +115,11 @@ def _leaves(u: ParsedUrl, value: str, depth: int) -> bool:
     text = value
     for _ in range(_MAX_LAYERS):
         address = _absolute(u, text)
+        inside = _WEB_ADDRESS.search(
+            text
+        )  # `a=1;q=https://...`, JSON, an invisible first character
+        if address is None and inside:
+            address = text[inside.start() :]
         if address is not None:
             t = parse_url(address)
             return (
