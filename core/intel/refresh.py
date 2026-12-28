@@ -62,22 +62,19 @@ async def keep_fresh(
     while True:
         due = [n for n in sorted(names) if loop.time() >= not_before.get(n, 0.0)]
         if due:
-            try:
-                async with make_client(timeout=30.0) as client:
-                    for name in due:
+            async with make_client(timeout=30.0) as client:
+                for name in due:
+                    try:
                         out = await sync(
                             spec_for(name, keys.get(name)), store, client, key=keys.get(name),
                             on_new=on_new,
                         )  # fmt: skip
-                        if out.status == "error":
-                            not_before[name] = loop.time() + retry_after
-                            log.warning(
-                                "intelligence list %s was not updated: %s", name, out.detail
-                            )
-                        elif out.status == "updated":
-                            log.info("intelligence list %s updated: %d entries", name, out.entries)
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001  (never let a download problem stop the core)
-                log.warning("intelligence list refresh failed; trying again later")
+                    except Exception:  # noqa: BLE001  (one list's trouble never stops the others)
+                        log.warning("intelligence list %s failed; trying again later", name)
+                        continue
+                    if out.status == "error":
+                        not_before[name] = loop.time() + retry_after
+                        log.warning("intelligence list %s was not updated: %s", name, out.detail)
+                    elif out.status == "updated":
+                        log.info("intelligence list %s updated: %d entries", name, out.entries)
         await asyncio.sleep(check_every)

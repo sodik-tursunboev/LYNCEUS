@@ -15,7 +15,7 @@ import re
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urljoin, urlsplit
@@ -42,6 +42,7 @@ _MAGIC = "lynceus-feed 1"
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _MAX_HOST = 253
 MAX_HOPS = 3
+DOWNLOAD_SECONDS = 900.0  # one whole download: the client's limit is per read, so a drip has none
 SHRINK_GUARD = 0.5  # a new list under half the size of the last good one is not trusted
 SHRINK_MIN = 1000  # ...once the last good list was at least this big
 
@@ -251,9 +252,13 @@ class ListFeed:
         index = self.store.load(self.name)
         if index is None:
             raise ProviderUnavailable("feed not downloaded (run: python -m core.intel sync)")
-        age = (self.now() - index.meta.fetched_at).total_seconds()
-        if age > self.spec.stale_after:
-            raise ProviderUnavailable(f"feed is {int(age // HOUR)} hours old")
+        age = _age(index.meta, self.now())
+        if _stale(self.spec, age):
+            raise ProviderUnavailable(
+                f"feed is {int(age // HOUR)} hours old"
+                if age > 0
+                else "feed is dated in the future"
+            )
         provenance = (
             f"{self.spec.title}, checked {index.meta.fetched_at:%Y-%m-%d %H:%MZ}, "
             f"{index.meta.entries} entries"
@@ -289,6 +294,16 @@ def _allowed(spec: FeedSpec, url: str) -> bool:
     return parts.scheme == "https" and any(
         host == h or host.endswith("." + h) for h in spec.allowed_hosts
     )
+
+
+def _age(meta: FeedMeta, now: datetime) -> float:
+    return (now - meta.fetched_at).total_seconds()
+
+
+def _stale(spec: FeedSpec, age: float) -> bool:
+    """Too old, or dated later than now: downloaded while this computer's clock was wrong, so its
+    real age is not known (an hour is allowed for ordinary clock corrections)."""
+    return not -HOUR <= age <= spec.stale_after
 
 
 async def _download(client: Client, spec: FeedSpec, url: str, headers: dict[str, str]) -> Fetched:
@@ -337,7 +352,7 @@ async def sync(
     after the list is stored: a failing hook is logged and never costs the update."""
     now = now or datetime.now(UTC)
     current = store.load(spec.name)
-    if current and not force and now - current.meta.fetched_at < timedelta(seconds=spec.interval):
+    if current and not force and -HOUR <= _age(current.meta, now) < spec.interval:
         return SyncOutcome(spec.name, "fresh", current.meta.entries, "downloaded recently")
     url = spec.url_for(key)
     if url is None:
@@ -348,7 +363,8 @@ async def sync(
     if current and current.meta.last_modified:
         headers["If-Modified-Since"] = current.meta.last_modified
     try:
-        got = await _download(client, spec, url, headers)
+        async with asyncio.timeout(DOWNLOAD_SECONDS):
+            got = await _download(client, spec, url, headers)
         if got.status == 304 and current:
             store.touch(spec.name, now)
             return SyncOutcome(spec.name, "not_modified", current.meta.entries, "unchanged")
@@ -401,9 +417,9 @@ def feed_status(store: FeedStore, names: Iterable[str], now: datetime) -> list[d
             out.append({"feed": name, "downloaded": False, "entries": 0, "age_hours": None,
                         "stale": True})  # fmt: skip
             continue
-        age = (now - index.meta.fetched_at).total_seconds()
+        age = _age(index.meta, now)
         out.append(
             {"feed": name, "downloaded": True, "entries": index.meta.entries,
-             "age_hours": round(age / HOUR, 1), "stale": age > spec.stale_after}
+             "age_hours": round(age / HOUR, 1), "stale": _stale(spec, age)}
         )  # fmt: skip
     return out
