@@ -61,3 +61,40 @@ def test_the_password_part_never_reaches_the_evidence() -> None:
 )
 def test_a_login_path_is_read_decoded(path: str) -> None:
     assert "url.login_path" in rules(f"https://evil.test/{path}")
+
+
+# ---- a brand written with lookalike letters ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "p\u1ea1ypal.test",  # one accent: the letters are all Latin, so no alphabet is mixed
+        "\u0105llegro.test",
+        "mb\u00e0nk.test",
+        "faceb\u00f6\u00f6k.test",
+        "goog\u0142e.test",  # a stroke, not an accent that splits off
+        "p\u1ea1ypal-login.test",  # the brand is one word of the label
+        "konto-\u0430llegro.test",  # Cyrillic a
+        "p\u1ea1ypal.login.test",
+    ],
+)
+def test_a_brand_with_lookalike_letters_is_seen(host: str) -> None:
+    assert "url.homograph_brand" in rules(f"https://{host}/")
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "\u00e4pple.test",  # Swedish for apple
+        "all\u00e9gro.test",
+        "\u00fcber.test",  # a dictionary word: only an exact lookalike counts
+        "\u00fcber-uns.test",
+        "m\u00fcnchen-info.test",
+        "paypal-opini\u0119.test",  # the accent is in the other word; brand rules see this one
+        "gda\u0144sk.test",
+        "\u017c\u00f3\u0142w.test",
+    ],
+)
+def test_ordinary_accented_names_are_not(host: str) -> None:
+    assert "url.homograph_brand" not in rules(f"https://{host}/")

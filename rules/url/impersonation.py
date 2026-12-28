@@ -8,6 +8,7 @@ core/urls/popular.py): a site among the most visited is established, not a fresh
 import re
 import unicodedata
 from collections.abc import Iterator
+from functools import cache
 
 from core.urls import popular
 from core.urls.parse import HostKind, ParsedUrl
@@ -70,17 +71,37 @@ def _has_keyword(text: str) -> str | None:
     return next((k for k in lists()["keywords"] if k in text), None)
 
 
+@cache
+def _term_shapes() -> dict[str, tuple[Brand, str]]:
+    return {skeleton(t): (b, t) for b, t in reversed(list(_terms()))}  # the first brand listed wins
+
+
+def _without_accents(shape: str) -> str:
+    return "".join(c for c in shape if not unicodedata.combining(c))
+
+
 @rule("url.homograph_brand", "impersonation")
 def homograph_brand(u: ParsedUrl) -> str | None:
+    """A label, or one word of it between hyphens, that reads as a brand but is not in plain
+    letters: other alphabets, or an accent (`p\u1ea1ypal`), which the misspelling rule cannot see
+    because it skips IDN labels. A word, or an accent, needs a term of 5 letters or more; an accent
+    also needs a brand that is not a dictionary word (`\u00fcber`)."""
     if not _candidate(u):
         return None
+    shapes = _term_shapes()
     for label in _unicode_labels(u):
         if label.isascii():
             continue
-        shape = skeleton(label)
-        for b, t in _terms():
-            if shape == skeleton(t):
+        for word in dict.fromkeys([label, *label.split("-")]):
+            if word.isascii():
+                continue
+            shape = skeleton(word)
+            b, t = shapes.get(shape, (None, ""))
+            if b and (word == label or len(t) >= _MIN_FUZZY):
                 return f"host label is a lookalike of {b.name} in other alphabets ({u.host})"
+            b, t = shapes.get(_without_accents(shape), (None, ""))
+            if b and b.fuzzy and len(t) >= _MIN_FUZZY and word not in lists()["not_typos"]:
+                return f"host label is {b.name}'s name with an accented letter ({u.host})"
     return None
 
 

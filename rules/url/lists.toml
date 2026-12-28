@@ -60,7 +60,11 @@ shorteners = [
 ]
 
 # Ordinary words one edit away from a brand term: never a typosquat.
-not_typos = ["apply", "ample", "maple", "stream", "paypay", "adore", "abode", "goggles", "giggle"]
+# The last two are words with an accent: Swedish for apple, French for the tempo.
+not_typos = [
+  "apply", "ample", "maple", "stream", "paypay", "adore", "abode", "goggles", "giggle",
+  "äpple", "allégro",
+]
 
 # Official hosts where anyone can publish content: never allowlisted, whoever owns the domain.
 shared_hosts = [
