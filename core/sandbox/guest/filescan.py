@@ -73,10 +73,10 @@ def macro_excerpt(data: bytes) -> str:
 
 
 def inspect_data(data: bytes) -> dict[str, Any]:
-    magic = detect_magic(data[:600])
-    if magic in ARCHIVES:
-        import archives
+    import archives
 
+    magic = detect_magic(data[:600])
+    if magic in ARCHIVES or (magic is None and archives.is_padded_zip(data)):
         archive: dict[str, Any] = archives.scan_archive(data)
         return archive
     if magic == "pdf":
@@ -89,6 +89,12 @@ def inspect_data(data: bytes) -> dict[str, Any]:
 
         picture: dict[str, Any] = imagescan.scan_image(data)
         return picture
+    if magic is None and b"%PDF-" in data[:1024]:  # readers accept other bytes in front of it
+        import pdfscan
+
+        found: dict[str, Any] = pdfscan.scan_pdf(data)
+        if found["parse"] != "failed":
+            return found
     import contentscan  # scripts, shortcuts, executables, Office and RTF files, saved pages
 
     inside: dict[str, Any] = contentscan.scan_content(data, magic)

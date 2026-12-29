@@ -29,7 +29,7 @@ SINKS = (
     "process_injection", "persistence",
 )  # fmt: skip
 _DECLARE = re.compile(
-    r"(?im)^\s*(?:public\s+|private\s+)?declare\s+(?:ptrsafe\s+)?(?:function|sub)\s+(\w+)\s+lib\s+"
+    r"(?im)^[^\S\n]*(?:public\s+|private\s+)?declare\s+(?:ptrsafe\s+)?(?:function|sub)\s+(\w+)\s+lib\s+"
     r'"([^"]+)"(?:\s+alias\s+"([^"]+)")?'
 )
 # Windows functions a macro uses to load code, run programs, fetch files or inject
@@ -47,8 +47,8 @@ _DANGEROUS_API = frozenset(
     }
 )  # fmt: skip
 _DYNAMIC = re.compile(
-    r"(?i)\bcallbyname\s*\(|\bapplication\s*\.\s*run\s*\(?\s*[^\"\s)]"
-    r"|\bcreateobject\s*\(\s*[^\"\s)]|\bgetobject\s*\(\s*\"?\s*new\s*:"
+    r"(?i)\bcallbyname\s*\(|\bapplication\s*\.\s*run\s*(?:\(\s*)?[^\"\s)]"
+    r"|\bcreateobject\s*\(\s*[^\"\s)]|\bgetobject\s*\(\s*(?:\"\s*)?new\s*:"
     r"|\bexecuteexcel4macro\b|\bevaluate\s*\(\s*[^\"\s)]"
 )
 _HIDDEN_STORE = re.compile(
@@ -72,7 +72,7 @@ _VBA_SHELL = re.compile(
 _STRING = re.compile(r'"(?:[^"]|"")*"')
 _IDENT = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]{6,}\b")
 _CHR = re.compile(r"(?i)\bchrw?\$?\s*\(")
-_ARRAY = re.compile(r"(?i)\barray\s*\(([^)]{0,20000})\)")
+_ARRAY = re.compile(r"(?i)\barray\s*\(")
 
 
 def _random_name(word: str) -> bool:
@@ -82,6 +82,15 @@ def _random_name(word: str) -> bool:
     vowels = sum(c in "aeiou" for c in letters) / len(letters)
     digits = sum(c.isdigit() for c in word)
     return vowels <= 0.15 or (digits >= 3 and len(letters) >= 4)
+
+
+def _long_array(text: str) -> bool:
+    """An array literal of 40 values or more, closed within 20,000 characters."""
+    for m in _ARRAY.finditer(text):
+        end = text.find(")", m.end(), m.end() + 20_001)
+        if end >= 0 and text.count(",", m.end(), end) >= 39:
+            return True
+    return False
 
 
 def _obfuscation_points(text: str, revealed: bool) -> int:
@@ -94,7 +103,7 @@ def _obfuscation_points(text: str, revealed: bool) -> int:
     # a page or report builder is all quoted text and joins; that alone is not obfuscation
     points += text.count("&") >= 200 and literal / max(len(text), 1) >= 0.8
     points += len(names) >= 8 and sum(_random_name(n) for n in names) / len(names) >= 0.5
-    points += any(len(a.split(",")) >= 40 for a in _ARRAY.findall(text))
+    points += _long_array(text)
     points += any(len(line) >= 1500 for line in text.splitlines())
     return points + (1 if revealed else 0)
 
@@ -110,9 +119,17 @@ def _api_imports(text: str) -> int:
     return n
 
 
+def _reaches_out(text: str) -> bool:
+    probe = contentscan._State()  # noqa: SLF001
+    contentscan._scan_text(text, probe, 0)  # noqa: SLF001
+    return any(probe.counts.get(n) for n in SINKS) or bool(_VBA_SHELL.search(text))
+
+
 def analyze(sources: list[str], st: contentscan._State) -> None:  # noqa: SLF001
     """Add what the macro's code gives away to `st` (see the module text)."""
-    text = "\n".join(sources)[:MAX_VBA_CHARS]
+    text = "\n".join(sources)
+    st.truncated = st.truncated or len(text) > MAX_VBA_CHARS
+    text = text[:MAX_VBA_CHARS]
     if not text.strip():
         return
     try:
@@ -143,6 +160,7 @@ def analyze(sources: list[str], st: contentscan._State) -> None:  # noqa: SLF001
             st.add("macro_hidden_behavior", len(hidden))
             st.layers = max(st.layers, built.layers, 1)
         reached = 0
+        sinks: dict[str, bool] = {}  # each procedure is searched once, however many call it
         for entry in (n for n in prog.procs if n in vbaeval.AUTOEXEC):
             seen: set[str] = set()
             stack = [entry]
@@ -152,11 +170,11 @@ def analyze(sources: list[str], st: contentscan._State) -> None:  # noqa: SLF001
                     continue
                 seen.add(p)
                 stack += [w for w in prog.procs[p].ids if w in prog.procs and w not in seen]
-            blob = "\n".join(prog.procs[p].text for p in seen)
-            blob += "\n" + "\n".join(ev.by_root.get(entry, []))
-            probe = contentscan._State()  # noqa: SLF001
-            contentscan._scan_text(blob, probe, 0)  # noqa: SLF001
-            reached += any(probe.counts.get(n) for n in SINKS) or bool(_VBA_SHELL.search(blob))
+            for p in seen - sinks.keys():
+                sinks[p] = _reaches_out(prog.procs[p].text)
+            reached += any(sinks[p] for p in seen) or _reaches_out(
+                "\n".join(ev.by_root.get(entry, []))
+            )
         if reached:
             st.add("macro_autoexec_reaches_sink", reached)
     if n := len(_VBA_SHELL.findall("\n".join(vbaeval.logical_lines(text)))):

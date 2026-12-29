@@ -85,6 +85,8 @@ def main() -> int:
         answer = {"error": "memory"}
     except RecursionError:
         answer = {"error": "mime_too_deep"}
-    sys.stdout.buffer.write(json.dumps(answer).encode("utf-8"))
+    # Hostile text can hold half a surrogate pair, which is not valid JSON to the host: that costs
+    # one "?", not the whole reply.
+    sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8", "replace"))
     sys.stdout.buffer.flush()
     return 0
