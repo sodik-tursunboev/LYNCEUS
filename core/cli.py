@@ -91,8 +91,6 @@ def _detonate(url: str, as_json: bool, shot: Path | None) -> int:
 
 
 def _investigate(target: str, as_json: bool, html: Path | None, page_report: Path | None) -> int:
-    from core import hashlists
-    from core.config import Settings
     from core.investigate import (
         investigate,
         load_page_report,
@@ -101,7 +99,6 @@ def _investigate(target: str, as_json: bool, html: Path | None, page_report: Pat
         render_text,
     )
 
-    hashlists.configure(Settings().data_dir / "hashes")  # the known-bad lists on this machine
     try:
         page = load_page_report(page_report) if page_report else None
         dossier = investigate(target, page_report=page)
@@ -142,10 +139,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if sys.stdout.encoding.lower().replace("-", "") != "utf8":  # a Windows console is often cp1252
         sys.stdout.reconfigure(errors="backslashreplace")  # type: ignore[union-attr]
+    from core import hashlists
     from core.config import Settings
     from core.urls import popular
 
-    popular.configure(Settings().data_dir / "popular")  # the same list the running core uses
+    # the same lists the running core uses, so a file or an attachment gets the same answer here
+    data = Settings().data_dir
+    popular.configure(data / "popular")
+    hashlists.configure(data / "hashes")
     if args.command == "analyze-url":
         report = analyze_url(args.url).report()
         print(report.model_dump_json(indent=2) if args.json else _text(report))
