@@ -16,6 +16,14 @@ export interface NavigationDetails {
   tabId: number;
   frameId: number;
   url: string;
+  /** True when the browser has already put this page in the tab, not only started to open it. */
+  committed?: boolean;
+}
+
+/** `shown` is the page in the tab, `pending` the one being opened, which may never replace it (a download, an empty answer, a server that hangs). */
+interface Tab {
+  shown?: string;
+  pending?: string;
 }
 
 /** Runs `run` once after `ms`. Tests give it a fake clock. */
@@ -30,8 +38,8 @@ const inTime: Later = (run, ms) => void setTimeout(() => void run(), ms);
  * down the browser carries on as normal and the toolbar says so ("fail open").
  */
 export class Guard {
-  private readonly tabUrl = new Map<number, string>();
-  private readonly reasking = new Map<number, string>(); // tab -> the address whose one re-ask is waiting
+  private readonly tabs = new Map<number, Tab>();
+  private readonly reasking = new Set<string>(); // "tab address" pairs whose one re-ask is waiting
 
   constructor(
     private readonly link: NativeLink,
@@ -49,9 +57,37 @@ export class Guard {
     return `${this.browser.getURL("warning.html")}?k=${key}&s=${state}&u=${encodeURIComponent(shown)}`;
   }
 
+  /** Is this page in the tab, or on its way there? A page cannot shake off its verdict by starting to open another one. */
+  private isOn(tabId: number, url: string): boolean {
+    const tab = this.tabs.get(tabId);
+    return tab !== undefined && (tab.shown === url || tab.pending === url);
+  }
+
+  private track(d: NavigationDetails): void {
+    const tab = this.tabs.get(d.tabId) ?? {};
+    this.tabs.set(d.tabId, tab);
+    if (!d.committed) {
+      tab.pending = d.url;
+      return;
+    }
+    delete tab.pending;
+    // a page can put content of its own in blob: and about:blank, so the tab still counts as being on that
+    // page; our warning page stands for the page it replaced (a graver verdict may still follow)
+    if (/^(?:blob|about|data|filesystem):/i.test(d.url)) return;
+    const warned = d.url.startsWith(`${this.browser.getURL("warning.html")}?`) ? new URL(d.url).searchParams.get("u") : null;
+    tab.shown = warned ?? d.url;
+  }
+
+  /** A navigation ended without a page. Only when the browser gave it up is the old page still there; otherwise the tab shows an error for the new address. */
+  onNavigationFailed(d: { tabId: number; frameId: number; url: string; error: string }): void {
+    const tab = this.tabs.get(d.tabId);
+    if (d.frameId === 0 && d.error === "net::ERR_ABORTED" && tab?.pending === d.url) delete tab.pending;
+  }
+
   async onNavigation(d: NavigationDetails): Promise<void> {
-    if (d.frameId !== 0 || !isCheckable(askedForm(d.url))) return;
-    this.tabUrl.set(d.tabId, d.url);
+    if (d.frameId !== 0) return;
+    this.track(d);
+    if (!isCheckable(askedForm(d.url))) return;
     const key = await keyOf(d.url);
     if (await this.overrides.active(key)) return;
 
@@ -85,12 +121,12 @@ export class Guard {
    * fires, the re-ask is lost and the verdict arrives with the next check, as before.
    */
   private askAgainLater(tabId: number, url: string, key: string, had: State, seconds: number): void {
-    if (this.reasking.get(tabId) === url) return; // the same navigation reported twice (before and after commit)
-    this.reasking.set(tabId, url);
+    const waiting = `${tabId} ${url}`;
+    if (this.reasking.has(waiting)) return; // the same navigation reported twice (before and after commit)
+    this.reasking.add(waiting);
     this.later(async () => {
-      if (this.reasking.get(tabId) !== url) return; // the tab was closed
-      this.reasking.delete(tabId);
-      if (this.tabUrl.get(tabId) !== url || (await this.overrides.active(key))) return;
+      if (!this.reasking.delete(waiting)) return; // asked already
+      if (!this.isOn(tabId, url) || (await this.overrides.active(key))) return; // moved on, or closed
       const reply = await this.link.request({ type: "check_url", url: askedForm(url) });
       if (reply.type !== "verdict") {
         this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
@@ -106,7 +142,7 @@ export class Guard {
   /** A redirect rule for the next visit, and the warning page in the tab if it is still on this page and the user has not chosen to continue. */
   private async warn(tabId: number, url: string, key: string, state: State): Promise<void> {
     await this.installRule(url, key, state);
-    if (this.tabUrl.get(tabId) === url && !(await this.overrides.active(key))) {
+    if (this.isOn(tabId, url) && !(await this.overrides.active(key))) {
       await this.browser.updateTab(tabId, this.warningUrl(url, key, state)).catch(() => undefined);
     }
   }
@@ -147,8 +183,7 @@ export class Guard {
   }
 
   forgetTab(tabId: number): void {
-    this.tabUrl.delete(tabId);
-    this.reasking.delete(tabId);
+    this.tabs.delete(tabId);
   }
 
   badge(state: "ok" | "down" | "core"): void {
