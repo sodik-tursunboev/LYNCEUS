@@ -15,6 +15,7 @@ import argparse
 import sys
 from collections.abc import Iterator, Sequence
 from datetime import datetime
+from io import TextIOWrapper
 from typing import IO, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -253,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
             n = write_jsonl(records, f)
         print(f"{n} verdicts written to {args.out}", file=sys.stderr)
     else:
+        if isinstance(sys.stdout, TextIOWrapper):  # often cp1252 on Windows, where one site name
+            sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # in Cyrillic ended the export
         write_jsonl(records, sys.stdout)
     return 0
 
