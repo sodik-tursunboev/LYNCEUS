@@ -23,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
@@ -292,8 +292,8 @@ def _own_page(request: Request) -> None:
     """Refuse a sign-in sent by a page of another site, before it is counted: browsers let any page
     post to this address (it cannot read the answer) and name the page in Origin. A caller that is
     not a browser sends no Origin."""
-    origin = request.headers.get("origin")
-    if origin is not None and urlsplit(origin).netloc != request.headers.get("host"):
+    origin, host = request.headers.get("origin"), request.headers.get("host")
+    if origin is not None and origin not in (f"http://{host}", f"https://{host}"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "sign in from the console's own page")
 
 

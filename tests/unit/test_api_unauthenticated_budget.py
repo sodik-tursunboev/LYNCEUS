@@ -31,7 +31,13 @@ def test_sign_in_attempts_do_not_use_up_the_file_checks(headers: dict[str, str])
 
 def test_another_sites_page_can_neither_sign_in_nor_use_up_the_sign_ins() -> None:
     c = client(rate_limit_per_minute=3)
-    for origin in ("https://evil.test", "null", "http://127.0.0.1:9999", "http://127.0.0.1.evil"):
+    for origin in (
+        "https://evil.test",
+        "null",
+        "http://127.0.0.1:9999",
+        "http://127.0.0.1.evil",
+        "http://[bad",
+    ):
         for _ in range(3):
             r = c.post("/v1/console/session", json={}, headers=AUTH | {"Origin": origin})
             assert r.status_code == 403, origin
