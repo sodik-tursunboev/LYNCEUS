@@ -32,8 +32,23 @@ def ruleset_version() -> str:
     return f"{scoring()['ruleset']['version']}+{h.hexdigest()[:12]}"
 
 
+def _latin(c: str) -> str:
+    if c.isascii():
+        return c
+    if c in "\u0406\u0399\u04c0":  # drawn as a capital I, which the lookalike table calls an l
+        return "I"
+    letter = url_data.skeleton(c)
+    return letter.upper() if c.isupper() else letter
+
+
+def latin(text: str) -> str:
+    """The text as a person reads it, in Latin letters and with its case: accents and Polish
+    letters flattened, lookalikes from other alphabets replaced, invisible characters gone."""
+    text = text.replace("\u0142", "l").replace("\u0141", "L")
+    text = "".join(_latin(c) for c in unicodedata.normalize("NFKD", text))
+    return "".join(c for c in text if unicodedata.category(c) not in ("Mn", "Cf"))
+
+
 def plain(text: str) -> str:
-    """Lowercase, accents and Polish letters flattened, spaces collapsed: for phrase matching."""
-    text = text.lower().replace("\u0142", "l")
-    text = "".join(c for c in unicodedata.normalize("NFD", text) if unicodedata.category(c) != "Mn")
-    return " ".join(text.split())
+    """`latin`, lowercase and with spaces collapsed: for phrase matching."""
+    return " ".join(latin(text).lower().split())

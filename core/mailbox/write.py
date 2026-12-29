@@ -39,7 +39,8 @@ MAX_FOLDER_PAGES = 20
 
 _GMAIL_ID = r"[A-Za-z0-9_\-]{1,64}"
 _GRAPH_ID = r"[A-Za-z0-9_=+\-]{1,512}"
-_LABEL_ID = re.compile(r"^(INBOX|Label_[0-9]{1,12})$")
+_OWN_LABEL_ID = re.compile(r"^Label_[0-9]{1,20}$")  # up to 64 bits
+_LABEL_ID = re.compile(r"^(INBOX|Label_[0-9]{1,20})$")
 _GRAPH_ID_RE = re.compile(rf"^{_GRAPH_ID}$")
 _GMAIL_ID_RE = re.compile(rf"^{_GMAIL_ID}$")
 _GRAPH_PAGE_KEYS = frozenset({"$top", "$skip", "$skiptoken"})
@@ -181,11 +182,13 @@ def _text(data: dict[str, Any], key: str, pattern: re.Pattern[str]) -> str:
 
 
 class GmailMover:
-    """Quarantine = add the label, take away INBOX. Restore = the reverse. Never trash or delete."""
+    """Quarantine = add the label, take away INBOX. Restore = the reverse. Never trash or delete.
+
+    The label is looked up for every move: you can delete it, or connect another account, while the
+    core runs, and its old id then belongs to nothing or to another label."""
 
     def __init__(self, access_token: Callable[[], str], http: httpx.Client | None = None) -> None:
         self._token, self._http = access_token, http or make_write_client()
-        self._label_id: str | None = None
 
     def _find_label(self) -> str | None:
         data = _call(self._http, self._token, "GET", GMAIL_API + "/labels")
@@ -193,30 +196,32 @@ class GmailMover:
         if not isinstance(labels, list):
             raise GmailError("bad_response")
         for label in labels:
-            if isinstance(label, dict) and label.get("name") == QUARANTINE_LABEL:
-                return _text(label, "id", re.compile(r"^Label_[0-9]{1,12}$"))
+            if (
+                isinstance(label, dict)
+                and str(label.get("name", "")).lower() == QUARANTINE_LABEL.lower()
+            ):
+                return _text(label, "id", _OWN_LABEL_ID)
         return None
 
     def _label(self, create: bool) -> str | None:
-        if self._label_id is None:
-            self._label_id = self._find_label()
-            if self._label_id is None and create:
-                try:
-                    made = _call(
-                        self._http, self._token, "POST", GMAIL_API + "/labels",
-                        body={
-                            "name": QUARANTINE_LABEL,
-                            "labelListVisibility": "labelShow",
-                            "messageListVisibility": "show",
-                        },
-                    )  # fmt: skip
-                    self._label_id = _text(made, "id", re.compile(r"^Label_[0-9]{1,12}$"))
-                except GmailError:
-                    # What a duplicate name answers is not documented: look again, whatever it was.
-                    self._label_id = self._find_label()
-                    if self._label_id is None:
-                        raise
-        return self._label_id
+        found = self._find_label()
+        if found is None and create:
+            try:
+                made = _call(
+                    self._http, self._token, "POST", GMAIL_API + "/labels",
+                    body={
+                        "name": QUARANTINE_LABEL,
+                        "labelListVisibility": "labelShow",
+                        "messageListVisibility": "show",
+                    },
+                )  # fmt: skip
+                return _text(made, "id", _OWN_LABEL_ID)
+            except GmailError:
+                # What a duplicate name answers is not documented: look again, whatever it was.
+                found = self._find_label()
+                if found is None:
+                    raise
+        return found
 
     def _labels_of(self, ref: str) -> set[str]:
         data = _call(
@@ -260,6 +265,8 @@ class GmailMover:
         _check_ref(ref, _GMAIL_ID_RE)
         label = self._label(create=False)
         have = self._labels_of(ref)
+        if have & {"TRASH", "SPAM"}:  # you put it there: INBOX would not bring it back into view
+            raise GmailError("not_found")
         if "INBOX" in have and (label is None or label not in have):
             return ref
         after = self._modify(ref, ["INBOX"], [label] if label else [])
@@ -272,15 +279,13 @@ class GraphMover:
     """Quarantine = move to the Lynceus Quarantine folder; restore = move back to the inbox.
 
     A move makes a copy in the destination and removes the original, so the message gets a NEW id:
-    quarantine returns it and the caller keeps it for the restore."""
+    quarantine returns it and the caller keeps it for the restore. The folder is looked up for every
+    move: a deleted folder keeps its id inside Deleted Items, and is emptied with it."""
 
     def __init__(self, access_token: Callable[[], str], http: httpx.Client | None = None) -> None:
         self._token, self._http = access_token, http or make_write_client()
-        self._folder_id: str | None = None
 
     def _folder(self) -> str:
-        if self._folder_id is not None:
-            return self._folder_id
         url: str | None = GRAPH_API + "/mailFolders"
         params: dict[str, str] | None = {"$top": "100"}
         for _ in range(MAX_FOLDER_PAGES):
@@ -292,16 +297,14 @@ class GraphMover:
                     isinstance(item, dict)
                     and str(item.get("displayName", "")).lower() == QUARANTINE_FOLDER.lower()
                 ):
-                    self._folder_id = _text(item, "id", _GRAPH_ID_RE)
-                    return self._folder_id
+                    return _text(item, "id", _GRAPH_ID_RE)
             nxt = data.get("@odata.nextLink")
             url, params = (safe_link(nxt), None) if isinstance(nxt, str) and nxt else (None, None)
         made = _call(
             self._http, self._token, "POST", GRAPH_API + "/mailFolders",
             body={"displayName": QUARANTINE_FOLDER},
         )  # fmt: skip
-        self._folder_id = _text(made, "id", _GRAPH_ID_RE)
-        return self._folder_id
+        return _text(made, "id", _GRAPH_ID_RE)
 
     def _parent(self, ref: str) -> str:
         data = _call(

@@ -1,5 +1,8 @@
 """python -m core.mailbox connect|status|poll|disconnect [--provider gmail|outlook] [--write].
 
+`poll` judges the unread mail once and prints the counts. It records nothing: the core still finds,
+stores and announces that mail itself.
+
 `connect --write` is the separate, explicit consent for email quarantine (M6b, ADR-017 addendum): a
 wider permission with its own token file. The reading poller never uses it.
 """
@@ -155,6 +158,7 @@ def main(
     if service is None:  # cannot happen: enabled above
         return 2
     if args.command == "poll":
+        service.mailbox.state.look_only = True
         service.poll_once()
     print(json.dumps(service.status(), indent=2))
     return 0

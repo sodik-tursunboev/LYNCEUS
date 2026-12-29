@@ -84,8 +84,9 @@ class MailboxService:
         while not self._stop.is_set():
             try:
                 self.poll_once()
-            except Exception:  # noqa: BLE001  (the loop must outlive any one failure; it is logged by class)
-                log.exception("mailbox poll failed unexpectedly")
+            except Exception as e:  # noqa: BLE001  (the loop must outlive any one failure)
+                # by class only: the text of an error can carry a message id
+                log.error("mailbox poll failed unexpectedly: %s", type(e).__name__)
             if self._wait(self.poll_seconds):
                 return
 

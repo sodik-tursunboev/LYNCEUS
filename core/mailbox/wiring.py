@@ -1,5 +1,6 @@
 """Build the mailbox service from settings (used by the API at start-up and by the CLI)."""
 
+import logging
 import uuid
 from collections.abc import Callable
 from functools import partial
@@ -23,6 +24,8 @@ from core.mailbox.tokens import TokenFile
 from core.mailbox.write import GmailMover, GraphMover
 from core.response.service import create_pending_mail
 
+log = logging.getLogger(__name__)
+
 # DA1 P3: what is told about each web link of a stored message (the automatic page opener decides
 # whether it is worth a visit); None = nothing is followed
 OnLink = Callable[[str], object] | None
@@ -33,8 +36,11 @@ def follow_links(a: EmailAnalysis, on_link: OnLink) -> None:
     if on_link is None:
         return
     urls = [link.normalized_url for link in a.report.links if link.normalized_url]
-    for url in dict.fromkeys(urls[:MAX_LINKS_FOLLOWED]):
-        on_link(url)
+    try:
+        for url in dict.fromkeys(urls[:MAX_LINKS_FOLLOWED]):
+            on_link(url)
+    except Exception as e:  # noqa: BLE001  (an extra: the message is stored and must stay done)
+        log.warning("following the links of a message failed: %s", type(e).__name__)
 
 
 def mailbox_dir(settings: Settings) -> Path:
@@ -188,10 +194,14 @@ def build_quarantine(
     if db is None:
         return None
     movers: dict[str, Mover] = {}
+    mailboxes = {s.name: s.mailbox for s in services}
     for s in services:
         if s.write_source is None:
             continue
         movers[s.name] = (
             GraphMover(s.write_source) if s.name == "outlook" else GmailMover(s.write_source)
         )
-    return MailQuarantineRunner(db, movers, interval)
+    return MailQuarantineRunner(
+        db, movers, interval,
+        on_restored=lambda provider, ref: mailboxes[provider].leave_alone(ref),
+    )  # fmt: skip
