@@ -14,6 +14,7 @@ import bz2
 import hashlib
 import io
 import lzma
+import posixpath
 import re
 import tarfile
 import zipfile
@@ -36,10 +37,13 @@ from limits import (
     MAX_MEMBERS,
     MAX_NAME_CHARS,
     MAX_NESTED_BYTES,
+    MAX_PACKAGE_BYTES,
+    MAX_PACKAGE_PART,
     MAX_REPAIRS,
     MAX_SNIFF,
     MAX_STREAMS,
     MAX_UNPACK_MEMORY,
+    MAX_URI_CHARS,
 )
 
 _EXT = re.compile(r"^[a-z0-9]{1,10}$")
@@ -69,9 +73,12 @@ _LOOK_INSIDE = {
     "html",
     "svg",
 }  # kinds whose contents are searched
-_REL = re.compile(r"<Relationship\b[^>]*>", re.IGNORECASE)
-_REL_TARGET = re.compile(r'Target\s*=\s*"(https?://[^"]{4,1000})"', re.IGNORECASE)
-_REL_TYPE = re.compile(r'Type\s*=\s*"[^"]*/(\w+)"', re.IGNORECASE)
+# A target on the web, also inside the wrappers that make Office fetch it through another component
+_WEB = re.compile(r"\s*((?:mhtml:|its:|mk:@msitstore:)*)\s*(https?://.{4,})", re.I | re.S)
+_DDE_FIELD = re.compile(r"dde(?:auto)?\b", re.I)
+_FIELD_PARTS = re.compile(
+    r"word/(?:document|header|footer|footnotes|endnotes|comments)\w*\.xml$|xl/externallinks/[^/]*$"
+)
 _DDE = re.compile(rb"(?i)\bddeauto\b|>\s*dde\s|<[\w:]*ddelink\b")
 _OFFICE_ROOTS = (("word/", "word"), ("xl/", "excel"), ("ppt/", "powerpoint"))
 _EXTERNAL_TYPES = {
@@ -113,6 +120,8 @@ class _State:
         self.remote_template = False
         self.dde = False
         self.external_refs: list[str] = []
+        self.package_left = MAX_PACKAGE_BYTES  # of the parts read to learn the facts above
+        self.xlm_sheets: set[str] = set()  # macro sheets by relationship, wherever they are kept
         self.xlm_auto = (
             False  # the workbook has an Auto_Open name (its Excel 4.0 macros run on opening)
         )
@@ -127,8 +136,9 @@ class _State:
         ext = pieces[-1] if len(pieces) > 1 else ""
         content = None
         looks = magic in _LOOK_INSIDE
-        part = name.replace("\\", "/").lower()
-        sheet = part.startswith("xl/macrosheets/") and part.endswith(".xml")
+        part = _part_name(name)
+        sheet = part in self.xlm_sheets or part.startswith("xl/macrosheets/")
+        sheet = sheet and not part.endswith((".rels", ".bin"))
         if (sheet or looks) and self.member_left < len(body):
             self.limits.add("members")  # hashed, but not looked into
         elif sheet:
@@ -301,8 +311,12 @@ def _open_nested(st: _State, depth: int, size: int, read: Callable[[int], bytes]
     _walk(inner, depth + 1, st)
 
 
+def _part_name(name: str) -> str:
+    return name.replace("\\", "/").lower().lstrip("/")
+
+
 def _rank(info: zipfile.ZipInfo) -> int:
-    if _PACKAGE.match(info.filename.replace("\\", "/").lower()):
+    if _PACKAGE.match(_part_name(info.filename)):
         return 0
     return 1 if _pieces(info.filename)[-1] in _FIRST else 2
 
@@ -326,7 +340,7 @@ def _zip(data: bytes, depth: int, st: _State) -> None:
         if len(infos) > MAX_ENTRIES:
             st.limits.add("entries")
             infos = infos[:MAX_ENTRIES]
-        _office_facts(zf, data, infos, st)
+        _office_facts(infos, lambda info, cap: _read_entry(zf, data, info, cap, st), st)
         for info in infos:
             if st.spent:
                 break
@@ -343,81 +357,121 @@ def _zip(data: bytes, depth: int, st: _State) -> None:
                 st.member(info.filename, body, magic)
 
 
-def _read_part(
-    zf: zipfile.ZipFile, data: bytes, info: zipfile.ZipInfo, cap: int, st: _State
-) -> bytes:
-    return _read_entry(zf, data, info, cap, st)
+def _resolved(rels: str, target: str) -> str:
+    """The part a relationship points to. `rels` is the part it stands in: xl/_rels/book.xml.rels"""
+    folder = "" if target.startswith(("/", "\\")) else rels.rpartition("_rels/")[0]
+    return _part_name(posixpath.normpath(folder + target.replace("\\", "/")))
+
+
+class _Fields:
+    """Does a part hold a DDE field? The text of one field can be spread over many runs."""
+
+    def __init__(self) -> None:
+        self.dde = False
+        self.inside = False
+        self.text = ""
+
+    def start(self, name: str, attrs: dict[str, str]) -> None:
+        self.inside = name == "instrText"
+        if name == "fldChar":
+            self.end_field()
+        elif name == "fldSimple":
+            self.dde = self.dde or bool(_DDE_FIELD.match(attrs.get("instr", "").lstrip()))
+        elif name == "ddeLink":  # a workbook's external link
+            self.dde = True
+
+    def data(self, text: str) -> None:
+        if self.inside and len(self.text) < 20:
+            self.text = (self.text + text).lstrip()[:20]
+
+    def end_field(self) -> None:
+        self.dde = self.dde or bool(_DDE_FIELD.match(self.text))
+        self.text = ""
 
 
 def _office_facts(
-    zf: zipfile.ZipFile, data: bytes, infos: list[zipfile.ZipInfo], st: _State
+    infos: list[zipfile.ZipInfo], read: Callable[[zipfile.ZipInfo, int], bytes], st: _State
 ) -> None:
     """A zip that is really an Office document: does it carry a macro project, a template or object
     fetched from the Internet, or a DDE field? Read from the package structure, never opened."""
-    names = {i.filename.replace("\\", "/"): i for i in infos}
-    if "[Content_Types].xml" not in names:
+    parts = [(_part_name(i.filename), i) for i in infos]
+    if not any(name == "[content_types].xml" for name, _ in parts):
         return
     st.office = next(
-        (kind for root, kind in _OFFICE_ROOTS if any(n.startswith(root) for n in names)), "other"
+        (kind for root, kind in _OFFICE_ROOTS if any(n.startswith(root) for n, _ in parts)), "other"
     )
-    st.vba_project = any(n.lower().endswith("vbaproject.bin") for n in names)
-    rels = [i for n, i in names.items() if n.lower().endswith(".rels")][:40]
-    for info in rels:
-        xml = _read_part(zf, data, info, 65_536, st).decode("utf-8", "replace")
-        for tag in _REL.findall(xml):
-            target = _REL_TARGET.search(tag)
-            kind = _REL_TYPE.search(tag)
-            if not target or "external" not in tag.lower():
-                continue
-            what = (kind.group(1) if kind else "").lower()
-            if what in _EXTERNAL_TYPES and len(st.external_refs) < 20:
-                st.external_refs.append(target.group(1))
-                if what == "attachedtemplate":
-                    st.remote_template = True
-    for name, info in names.items():
-        low = name.lower()
-        wanted = low in ("word/document.xml", "word/footnotes.xml")
-        if (wanted or low.startswith("xl/externallinks/")) and _DDE.search(
-            _read_part(zf, data, info, 524_288, st)
-        ):
-            st.dde = True
-    _xlm_facts(zf, data, names, st)
+    st.vba_project = any(n.endswith("vbaproject.bin") for n, _ in parts)
+
+    def part(info: zipfile.ZipInfo) -> bytes:
+        cap = min(MAX_PACKAGE_PART, st.package_left)
+        body = read(info, cap + 1) if cap > 0 else b""
+        if cap <= 0 or len(body) > cap:
+            st.limits.add("members")
+        st.package_left -= len(body)
+        return body
+
+    # what is linked from the main part comes first: that is where a template or a macro sheet is
+    rels = sorted((p for p in parts if p[0].endswith(".rels")), key=lambda p: not _MAIN.match(p[0]))
+    linked: dict[str, dict[str, str]] = {}  # by the part that links: relationship id -> part
+    for name, info in rels:
+        ids = linked.setdefault(name.replace("_rels/", "").removesuffix(".rels"), {})
+        for attrs in _elements(part(info), "Relationship"):
+            _relationship(name, attrs, ids, st)
+    for name, info in parts:
+        if _FIELD_PARTS.match(name):
+            body, fields = part(info), _Fields()
+            xlmscan.read_xml(body, fields.start, None, fields.data)
+            fields.end_field()
+            st.dde = st.dde or fields.dde or bool(_DDE.search(body))
+        elif name == "xl/workbook.xml":
+            _workbook(part(info), linked.get(name, {}), st)
 
 
-_SHEET_TAG = re.compile(r"<sheet\b[^>]*>", re.IGNORECASE)
-_REL_TAG = re.compile(r"<Relationship\b[^>]*>", re.IGNORECASE)
+_MAIN = re.compile(r"(?:_rels/|word/_rels/(?:settings|document)|xl/_rels/workbook)\.")
 
 
-def _attr(tag: str, name: str) -> str:
-    m = re.search(rf'(?i)\b{name}\s*=\s*"([^"]*)"', tag)
-    return m.group(1) if m else ""
+def _elements(body: bytes, *names: str) -> list[dict[str, str]]:
+    """The attributes of the elements with these names, and the name itself under ""."""
+    found: list[dict[str, str]] = []
+
+    def start(name: str, attrs: dict[str, str]) -> None:
+        if name in names:
+            found.append({**attrs, "": name})
+
+    xlmscan.read_xml(body, start)
+    return found
 
 
-def _xlm_facts(
-    zf: zipfile.ZipFile, data: bytes, names: dict[str, zipfile.ZipInfo], st: _State
-) -> None:
-    """Does the workbook run its Excel 4.0 macros on opening (an Auto_Open name), and which macro
-    sheets does it hide? Read from workbook.xml and its relationships, so a macro sheet can be
-    reported as hidden when it is scanned."""
-    book = names.get("xl/workbook.xml")
-    if book is None:
+def _relationship(rels: str, attrs: dict[str, str], ids: dict[str, str], st: _State) -> None:
+    kind = attrs.get("Type", "").rpartition("/")[2].lower()
+    target = attrs.get("Target", "")
+    if attrs.get("TargetMode", "").lower() != "external":
+        ids[attrs.get("Id", "")] = place = _resolved(rels, target)
+        st.vba_project = st.vba_project or kind == "vbaproject"
+        if kind in ("xlmacrosheet", "xlintlmacrosheet"):
+            st.xlm_sheets.add(place)
         return
-    xml = _read_part(zf, data, book, 262_144, st).decode("utf-8", "replace")
-    st.xlm_auto = bool(re.search(r"(?i)_xlnm\.auto_open|name\s*=\s*\"auto_open\"", xml))
-    rels = names.get("xl/_rels/workbook.xml.rels")
-    targets: dict[str, str] = {}
-    if rels is not None:
-        for tag in _REL_TAG.findall(
-            _read_part(zf, data, rels, 65_536, st).decode("utf-8", "replace")
-        ):
-            targets[_attr(tag, "Id")] = _attr(tag, "Target")
-    for tag in _SHEET_TAG.findall(xml):
-        if _attr(tag, "state").lower() in ("hidden", "veryhidden"):
-            target = targets.get(_attr(tag, "r:id"), "").replace("\\", "/").lstrip("/")
-            if target:
-                st.xlm_hidden.add(
-                    (target if target.lower().startswith("xl/") else "xl/" + target).lower()
-                )
+    web = _WEB.match(target)
+    if web is None or kind not in _EXTERNAL_TYPES:
+        return
+    url = (web[2].partition("!")[0] if web[1] else web[2])[:MAX_URI_CHARS]
+    if kind == "attachedtemplate":
+        st.remote_template = True
+        st.external_refs.insert(0, url)
+    else:
+        st.external_refs.append(url)
+    del st.external_refs[20:]
+
+
+def _workbook(body: bytes, ids: dict[str, str], st: _State) -> None:
+    """Does the workbook run its Excel 4.0 macros on opening (an Auto_Open name), and which macro
+    sheets does it hide? So a macro sheet can be reported as hidden when it is scanned."""
+    for attrs in _elements(body, "sheet", "definedName"):
+        if attrs[""] == "definedName":
+            name = attrs.get("name", "").lower().removeprefix("_xlnm.")
+            st.xlm_auto = st.xlm_auto or name.startswith("auto_open")
+        elif attrs.get("state", "").lower() in ("hidden", "veryhidden") and attrs.get("id") in ids:
+            st.xlm_hidden.add(ids[attrs["id"]])
 
 
 def _tar(data: bytes, depth: int, st: _State) -> None:

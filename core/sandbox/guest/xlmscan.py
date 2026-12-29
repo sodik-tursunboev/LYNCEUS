@@ -15,7 +15,7 @@ from typing import Any
 from xml.parsers import expat
 
 import contentscan
-from limits import MAX_CONTENT_BYTES, MAX_CONTENT_CHARS
+from limits import MAX_CONTENT_BYTES, MAX_CONTENT_CHARS, MAX_XML_TAGS
 
 _REF = re.compile(r"[A-Z]{1,3}[0-9]{1,6}")
 _TOKEN = re.compile(
@@ -51,12 +51,19 @@ def read_xml(
     def local(name: str) -> str:
         return name.rpartition(":")[2]
 
+    tags = 0
+
+    def opened(name: str, attrs: dict[str, str]) -> None:
+        nonlocal tags
+        tags += 1
+        if tags > MAX_XML_TAGS:
+            raise ValueError("too many elements")
+        start(local(name), {local(k): v for k, v in attrs.items()})
+
     parser = expat.ParserCreate()
     parser.buffer_text = True
     parser.StartDoctypeDeclHandler = refuse
-    parser.StartElementHandler = lambda name, attrs: start(
-        local(name), {local(k): v for k, v in attrs.items()}
-    )
+    parser.StartElementHandler = opened
     if end is not None:
         parser.EndElementHandler = lambda name: end(local(name))
     if text is not None:
