@@ -50,7 +50,10 @@ class DpapiSource(PydanticBaseSettingsSource):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="LYNCEUS_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="LYNCEUS_", env_file=".env", extra="ignore",
+        hide_input_in_errors=True,  # a refused value may be a secret, and this error is logged
+    )  # fmt: skip
 
     @classmethod
     def settings_customise_sources(
