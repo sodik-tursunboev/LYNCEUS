@@ -72,7 +72,7 @@ if (-not $CheckOnly) {
     } finally { Pop-Location }
 
     Say 'registering start-at-logon and the browser bridge'
-    & $agentExe --install
+    & $agentExe --install | ForEach-Object { Say $_ }   # piped: PowerShell does not wait for a program without a console otherwise
 
     # The agent starts the engine only if agent.json says how. Bring the old data folder along first (the
     # agent would do the same on start), then fill in the engine settings if they are missing.
@@ -105,7 +105,7 @@ if ($script:private) {
     Check 'the agent is set to start the engine (agent.json)' $false 'cannot be read from this window: it sees a private copy; run -CheckOnly from a normal PowerShell window' -Advice
 } else {
     $engineCmd = $null
-    try { if (Test-Path $agentConfig) { $engineCmd = (Get-Content $agentConfig -Raw | ConvertFrom-Json).CoreCommand } } catch { }
+    try { if (Test-Path $agentConfig) { $engineCmd = (Get-Content $agentConfig -Raw -Encoding UTF8 | ConvertFrom-Json).CoreCommand } } catch { }
     Check 'the agent is set to start the engine (agent.json)' ([bool]($engineCmd -and (Test-Path $engineCmd))) "$agentConfig"
 }
 $running = @(Get-Process -Name 'Lynceus.Agent' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Test-IsUnder $_.Path $install) })

@@ -6,9 +6,10 @@
   Builds the agent (framework-dependent publish), the browser extension and the console, copies the agent and the
   extension to a stable folder, writes agent.json if there is none, registers start-at-logon and the browser bridge,
   starts the agent and waits until the core answers. Running it again is an upgrade: the agent is stopped, its files
-  are replaced, your data folder (%LOCALAPPDATA%\Lynceus, or LYNCEUS_AGENT_HOME) is never touched, and the agent is
-  started again. The core itself runs from this checkout (its Python environment, the sandbox and the console), so
-  keep the checkout where it is, or run this script again after moving it.
+  are replaced, the Python libraries and the parser sandbox are renewed if this checkout has newer ones, your data
+  folder (%LOCALAPPDATA%\Lynceus, or LYNCEUS_AGENT_HOME) is never touched, and the agent is started again. The core
+  itself runs from this checkout (its Python environment, the sandbox and the console), so keep the checkout where it
+  is, or run this script again after moving it.
 
 .PARAMETER InstallDir   Where the agent and the extension go. Default: %LOCALAPPDATA%\Programs\Lynceus
 .PARAMETER CorePort     The core's port. Default 8765.
@@ -16,8 +17,9 @@
 .PARAMETER NoStart      Do not start the agent afterwards.
 .PARAMETER ResetConfig  Write agent.json even if one exists (the old one is kept as agent.json.bak).
 .PARAMETER SkipMigrate  Do not run database migrations.
-.PARAMETER HardenAcl    Restrict this checkout (which the core runs from) to you, SYSTEM and Administrators. Only needed when
-                        the script warns that other accounts can change it; the folder's permissions are rewritten.
+.PARAMETER HardenAcl    Restrict this checkout (which the core runs from) and the install folder to you, SYSTEM and
+                        Administrators. Only needed when the script warns that other accounts can change one of them;
+                        that folder's permissions are rewritten.
 .PARAMETER Force        Install into a folder that already holds something that is not a Lynceus install.
 #>
 [CmdletBinding()]
@@ -48,17 +50,9 @@ Need dotnet; Need node; Need npm
 $python = Join-Path $repo '.venv\Scripts\python.exe'
 if (-not (Test-Path $python)) {
     Need python
-    Say 'creating the Python environment (hash-pinned parser libraries; this takes a minute)'
-    Push-Location $repo
-    try { python -m venv .venv; & $python tasks.py deps; if ($LASTEXITCODE) { throw 'tasks.py deps failed' } } finally { Pop-Location }
+    Say 'creating the Python environment'
+    python -m venv (Join-Path $repo '.venv'); if ($LASTEXITCODE) { throw 'the Python environment could not be created' }
 }
-Push-Location $repo
-try {
-    if (-not (Test-Path (Join-Path $repo '.sandbox'))) {
-        Say 'building the parser sandbox'
-        & $python tasks.py sandbox; if ($LASTEXITCODE) { throw 'tasks.py sandbox failed' }
-    }
-} finally { Pop-Location }
 
 # ---- is the target sensible, and who can change what the core runs? -------------------------------------
 $installFull = [System.IO.Path]::GetFullPath($InstallDir)
@@ -69,22 +63,16 @@ if ($installFull.TrimEnd('\') -eq [System.IO.Path]::GetPathRoot($installFull).Tr
 if ((Test-Path -LiteralPath $installFull) -and (Get-ChildItem -LiteralPath $installFull -Force | Select-Object -First 1) -and -not (Test-LynceusInstall $installFull) -and -not $Force) {
     throw "$installFull is not empty and is not a Lynceus install. Choose another folder, or add -Force."
 }
+$sandboxMark = Join-Path $repo '.sandbox\built-from.txt'
 $others = @(Get-ChangeableByOthers $repo)
 if ($others.Count -and $HardenAcl) {
     Say "restricting $repo to you, SYSTEM and Administrators (it was changeable by: $($others -join ', '))"
     Protect-Folder $repo
-    Push-Location $repo
-    try { & $python tasks.py sandbox; if ($LASTEXITCODE) { throw 'tasks.py sandbox failed after the permission change' } } finally { Pop-Location }
+    Remove-Item -LiteralPath $sandboxMark -Force -ErrorAction SilentlyContinue   # the sandbox lost its read permission: build it again below
 } elseif ($others.Count) {
     Write-Warning ("Other accounts on this computer can change $repo ($($others -join ', ')). The core runs from this folder with YOUR rights and your API token, " +
         "so anyone who can edit it can run code as you. On a computer only you use this does not matter; otherwise run this script again with -HardenAcl.")
 }
-
-# ---- stop what is running from the install folder (an upgrade) ----------------------------------------
-$stopped = @(Get-Process -Name 'Lynceus.Agent' -ErrorAction SilentlyContinue | Where-Object {
-    $_.Path -and (Test-IsUnder $_.Path $installFull) })
-foreach ($p in $stopped) { Say "stopping the running agent ($($p.Id))"; & taskkill /PID $p.Id /T /F | Out-Null }
-if ($stopped.Count) { Start-Sleep -Seconds 2 }
 
 # ---- build ----------------------------------------------------------------------------------------------
 $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("lynceus-publish-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -103,14 +91,51 @@ foreach ($app in 'extension', 'console') {
     } finally { Pop-Location }
 }
 
+# ---- stop what is running from the install folder (an upgrade) ----------------------------------------
+# Only now: a build that fails, or takes minutes, must not leave you without protection.
+$agentExe = Join-Path $installFull 'agent\Lynceus.Agent.exe'
+$wasRunning = (Stop-FromInstall 'Lynceus.Agent' $installFull) -gt 0
+if ($wasRunning) { Say 'stopped the running agent'; Start-Sleep -Seconds 2 }
+
+# ---- the core's libraries and the parser sandbox, as this checkout has them --------------------------------
+# Both are copies. An upgrade that kept the ones it found would go on running the old parser code and libraries.
+$locks = (Join-Path $repo 'pylock.toml'), (Join-Path $repo 'requirements-sandbox.txt')
+$depsMark = Join-Path $repo '.venv\installed-from.txt'
+$depsStamp = Get-FilesStamp $locks
+$sandboxStamp = Get-FilesStamp (Join-Path $repo 'core\sandbox\guest'), $locks[1]
+Push-Location $repo
+try {
+    if (-not (Test-Stamp $depsMark $depsStamp)) {
+        Say 'installing the hash-pinned Python libraries (this takes a minute)'
+        & $python tasks.py deps; if ($LASTEXITCODE) { throw 'tasks.py deps failed' }
+        [System.IO.File]::WriteAllText($depsMark, $depsStamp)
+    }
+    if (-not (Test-Stamp $sandboxMark $sandboxStamp)) {
+        Say 'building the parser sandbox'
+        & $python tasks.py sandbox; if ($LASTEXITCODE) { throw 'tasks.py sandbox failed' }
+        [System.IO.File]::WriteAllText($sandboxMark, $sandboxStamp)
+    }
+} catch {
+    if ($wasRunning) { Say 'starting the agent that was running again'; Start-Process -FilePath $agentExe -WindowStyle Hidden }
+    throw
+} finally { Pop-Location }
+
 # ---- copy ------------------------------------------------------------------------------------------------
 Say "installing to $installFull"
 New-Item -ItemType Directory -Force (Join-Path $installFull 'agent'), (Join-Path $installFull 'extension') | Out-Null
+$others = @(Get-ChangeableByOthers $installFull)
+if ($others.Count -and $HardenAcl) {
+    Say "restricting $installFull to you, SYSTEM and Administrators (it was changeable by: $($others -join ', '))"
+    Protect-Folder $installFull
+} elseif ($others.Count) {
+    Write-Warning ("Other accounts on this computer can change $installFull ($($others -join ', ')). The agent starts from there at every logon with YOUR rights, " +
+        "so anyone who can change it can run code as you. Use the default folder, or run this script again with -HardenAcl.")
+}
+if (Stop-FromInstall 'Lynceus.NativeHost' $installFull) { Start-Sleep -Milliseconds 500 }   # the browser's helper keeps its file in use; the browser starts it again
 Copy-Item (Join-Path $stage 'agent\*') (Join-Path $installFull 'agent') -Recurse -Force
 Remove-Item (Join-Path $installFull 'extension\*') -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $repo 'extension\dist\*') (Join-Path $installFull 'extension') -Recurse -Force
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
-$agentExe = Join-Path $installFull 'agent\Lynceus.Agent.exe'
 
 # ---- configuration (never overwrites yours unless asked) ---------------------------------------------------
 $agentHome = if ($env:LYNCEUS_AGENT_HOME) { $env:LYNCEUS_AGENT_HOME } else { $env:MIRAGE_AGENT_HOME }   # the old name still works
@@ -145,13 +170,19 @@ if (-not $SkipMigrate) {
         Say 'applying database migrations'
         $env:LYNCEUS_DATABASE_URL = $url
         Push-Location $repo
-        try { & $python -m alembic upgrade head 2>&1 | Select-Object -Last 2 | ForEach-Object { Say $_ } } finally { Pop-Location; Remove-Item Env:\LYNCEUS_DATABASE_URL -ErrorAction SilentlyContinue }
+        $strict = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'   # a database that does not answer writes to stderr; that must not end the install with the agent stopped
+        try {
+            & $python -m alembic upgrade head 2>&1 | Select-Object -Last 2 | ForEach-Object { Say $_ }
+            if ($LASTEXITCODE) { Write-Warning 'The database migrations failed: start the database and run this script again (responses and the console lists need it).' }
+        } finally { $ErrorActionPreference = $strict; Pop-Location; Remove-Item Env:\LYNCEUS_DATABASE_URL -ErrorAction SilentlyContinue }
     } else { Say 'no database URL (LYNCEUS_DATABASE_URL, or the old MIRAGE_ name) in .env: skipping migrations (responses and the console lists need a database)' }
 }
 
 # ---- register -----------------------------------------------------------------------------------------------
 if (-not $NoRegister) {
-    Say 'registering start-at-logon and the browser bridge'; & $agentExe --install; Start-Sleep -Milliseconds 500
+    Say 'registering start-at-logon and the browser bridge'
+    & $agentExe --install | ForEach-Object { Say $_ }   # piped: PowerShell does not wait for a program without a console otherwise
     $seen = Get-LynceusRegistration   # what Windows itself has, not what this shell reads back
     if (-not ($seen.RunLynceus -and $seen.EdgeBridge)) { throw 'Windows does not show the start-at-logon entry or the browser bridge after registering. Run deploy\go-live.ps1 from a normal PowerShell window.' }
 }
