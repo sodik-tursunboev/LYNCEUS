@@ -15,7 +15,7 @@ A local-first phishing detector for Windows. It watches your downloads and your 
 | Live phishing pages, domains never seen, rules vs learned model | 12.2% to **54.0%** | [learned-url.md](docs/eval/learned-url.md) |
 | Live phishing pages caught when the page is opened in the sandbox (D1) | 16.9% to 37.3% | [detonate.md](docs/eval/detonate.md) |
 | False alarms of the learned model: your own browsing / legitimate live pages / PhiUSIIL legitimate | 0 of 86 / 0.8% / 0.3% | [learned-url.md](docs/eval/learned-url.md) |
-| Synthetic corpora (written by the rule author: they measure rule correctness, not real detection) | URL precision 0.988, mail precision 1.000 | [dev.md](docs/eval/dev.md), [mail-dev.md](docs/eval/mail-dev.md) |
+| Synthetic corpora (written by the rule author: they measure rule correctness, not real detection) | URL precision 0.965, mail precision 1.000 | [dev.md](docs/eval/dev.md), [mail-dev.md](docs/eval/mail-dev.md) |
 
 ## What it does
 

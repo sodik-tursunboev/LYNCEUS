@@ -32,11 +32,10 @@ jobs:
           test -s "$RUNNER_TEMP/eval/dev.json"
 
   # Windows job (M7): the agent, the extension, the console and the Python tests with the real sandbox.
-  # UNVERIFIED: CI has never run (nothing has been pushed). Until it has passed once it must not gate anything,
-  # so it is allowed to fail. The Python version matches the hash-pinned sandbox wheels in requirements-sandbox.txt.
+  # The Python version matches the hash-pinned sandbox wheels in requirements-sandbox.txt. The .NET SDK is the one
+  # named in global.json: without that file a newer SDK on the runner wins, with other analyzers.
   windows:
     runs-on: windows-latest
-    continue-on-error: true
     # PowerShell steps report only their last command's exit code: without the first line of each, a failing
     # `npm test` followed by a build that works would look green.
     steps:

@@ -642,7 +642,7 @@ Must be run from a normal Start-menu PowerShell: a terminal inside a packaged (M
 | Console | vitest + puppeteer on real Edge | 60 unit + 12 end-to-end |
 | Lint and types | ruff, mypy (strict), TypeScript `strict` | clean |
 
-Also: every rule has at least one positive and one negative fixture (`corpus/rule_fixtures.toml`, enforced by a test); generated bomb fixtures; bounded fuzzing (320,000 URL inputs); tests block all non-loopback network use. **CI has never run** (there is no remote).
+Also: every rule has at least one positive and one negative fixture (`corpus/rule_fixtures.toml`, enforced by a test); generated bomb fixtures; bounded fuzzing (320,000 URL inputs); tests block all non-loopback network use. CI runs on Linux and Windows for every push, the Windows job with the real parser sandbox; no PostgreSQL or Docker there.
 
 ### 19.2 Evaluation harness (`eval/`)
 
@@ -655,7 +655,7 @@ Also: every rule has at least one positive and one negative fixture (`corpus/rul
 
 | Measurement | Result |
 |---|---|
-| URL rules, synthetic dev (n=150) | precision 1.000, recall 0.966, abstain 33% |
+| URL rules, synthetic dev (n=150, 2026-12-29) | precision 0.965, recall 0.954, abstain 32% |
 | Messages, synthetic dev (n=119, 2026-11-05) | precision 1.000, recall 0.973; holdout (n=35) recall 1.000 |
 | **URL rules on real phishing (E1, n=133,195)** | **2.5% caught**; 3.2% on fresh feeds; 22.9% of OpenPhish's 266 |
 | E1: real phishing where no URL rule fires at all | 91.2% (the "lexical ceiling") |

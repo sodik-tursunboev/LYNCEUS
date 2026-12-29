@@ -34,7 +34,7 @@ Written to be read before trusting anything in the repo. "Not verified" means co
 ## Deployment and CI (M7)
 
 - **The installer is unsigned, and the core runs from the checkout.** `deploy\install.ps1` is reproducible and per-user, but it needs the .NET SDK, Node, Python and a checkout on the machine. A per-user WiX MSI is built (`deploy\msi\build-msi.ps1`, ADR-019), also unsigned. Code signing is not done.
-- **CI has never run.** The Windows job added in M7 is `continue-on-error` and unverified; whether the sandbox (an AppContainer) works on a hosted runner is unknown.
+- **CI covers Linux and Windows, not everything.** The Windows job runs the agent, the extension, the console and the Python tests with the real parser sandbox (an AppContainer) on a hosted runner. It has no Docker, no PostgreSQL, no signed-in desktop and no mailbox: the detonator, the database tests, the installer run and the live connections are not covered there.
 - **Performance numbers are one machine, one run, a shared desktop.** They are an order of magnitude, not a guarantee. A mailbox burst and a large download backlog were not load-tested.
 - **Fuzzing is bounded** (fixed seeds, thousands of cases); it is not coverage-guided and it did not cover the native parsers inside the sandbox beyond the existing fixtures.
 ## The live mailbox (M5): what it is and is not
@@ -127,8 +127,8 @@ Written to be read before trusting anything in the repo. "Not verified" means co
 - Log redaction is pattern-based and tested on known patterns only. Python dependencies install from the hash-locked `pylock.toml` (H1 A5; Windows, CPython 3.14 wheels only; checked in a fresh environment on 2026-11-14, but pip 26.2 still calls installing from a `pylock.toml` experimental, so a later pip may need the lock exported to a hashed requirements file); the console's and extension's npm packages are locked by `package-lock.json`, the agent's NuGet packages by version.
 
 ## Not verified
-- **CI has never run.** There is no remote. Its steps are the commands that pass locally. It has no PostgreSQL service, so the PostgreSQL tests would skip there. This is the one open item in M0.
-- **Python 3.12 and Linux/macOS.** Everything ran on Windows 11 with Python 3.14.7. The `ada-url` wheels for Linux and 3.12 exist but were only downloaded, not run.
+- **CI has no PostgreSQL service,** so the PostgreSQL tests skip there; they are run locally.
+- **macOS, and Linux for use.** Lynceus is a Windows program. The core's tests also pass on Linux with Python 3.12 (CI), but the parser sandbox, the agent and the installer are Windows only.
 - PostgreSQL 17 is verified locally through Docker (migrations, the store, and the API with a real uvicorn). No Docker in CI.
 
 ## Tooling and process

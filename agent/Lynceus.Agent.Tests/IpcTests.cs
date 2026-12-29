@@ -180,7 +180,7 @@ public class PipeServerTests
     {
         await FrameIO.WriteAsync(pipe, Json(request), CancellationToken.None);
         using var cts = new CancellationTokenSource(5000);
-        return JsonDocument.Parse((await FrameIO.ReadAsync(pipe, cts.Token))!).RootElement.Clone();
+        return JsonElement.Parse((await FrameIO.ReadAsync(pipe, cts.Token))!);
     }
 
     [Fact]
@@ -385,7 +385,7 @@ public class BridgeTests
         var replies = new List<JsonElement>();
         while (await FrameIO.ReadAsync(output, CancellationToken.None) is { } frame)
         {
-            replies.Add(JsonDocument.Parse(frame).RootElement.Clone());
+            replies.Add(JsonElement.Parse(frame));
         }
 
         return (exit, replies);
@@ -524,7 +524,7 @@ public class BridgeTests
         {
             while (FrameIO.ReadAsync(copy, CancellationToken.None).GetAwaiter().GetResult() is { } frame)
             {
-                replies.Add(JsonDocument.Parse(frame).RootElement.Clone());
+                replies.Add(JsonElement.Parse(frame));
             }
         }
         catch (FrameException)
@@ -605,7 +605,7 @@ public class HostProcessTests
         var clock = Stopwatch.StartNew();
         await FrameIO.WriteAsync(process.StandardInput.BaseStream, """{"v":1,"type":"check_url","id":"z","url":"https://x.test/"}"""u8.ToArray(), CancellationToken.None);
         using var cts = new CancellationTokenSource(5000);
-        var reply = JsonDocument.Parse((await FrameIO.ReadAsync(process.StandardOutput.BaseStream, cts.Token))!).RootElement;
+        var reply = JsonElement.Parse((await FrameIO.ReadAsync(process.StandardOutput.BaseStream, cts.Token))!);
         var answered = clock.Elapsed;
         process.StandardInput.Close();
         Assert.True(process.WaitForExit(5000), "the host did not exit when its input closed");
@@ -626,7 +626,7 @@ public class HostProcessTests
         };
         using var process = Process.Start(start)!;
         using var cts = new CancellationTokenSource(5000);
-        var reply = JsonDocument.Parse((await FrameIO.ReadAsync(process.StandardOutput.BaseStream, cts.Token))!).RootElement;
+        var reply = JsonElement.Parse((await FrameIO.ReadAsync(process.StandardOutput.BaseStream, cts.Token))!);
         Assert.True(process.WaitForExit(5000));
         Assert.Equal(("origin_refused", 3), (reply.GetProperty("error").GetString(), process.ExitCode));
     }

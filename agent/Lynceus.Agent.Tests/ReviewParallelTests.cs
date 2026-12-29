@@ -54,7 +54,7 @@ public sealed class ReviewParallelTests
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         var frame = await FrameIO.ReadAsync(stream, limit.Token);
         Assert.NotNull(frame);
-        return JsonDocument.Parse(frame).RootElement.Clone();
+        return JsonElement.Parse(frame);
     }
 
     private static string Id(JsonElement reply) => reply.GetProperty("id").GetString()!;

@@ -15,7 +15,7 @@ public sealed class ReviewStatusTests
         var clock = Stopwatch.StartNew();
         var reply = await handler.HandleAsync(new Request(RequestType.Status, "s1", null, null, 15, null), CancellationToken.None);
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), "the extension waits three seconds: " + clock.Elapsed);
-        var status = JsonDocument.Parse(reply).RootElement.Clone();
+        var status = JsonElement.Parse(reply);
         // what every extension so far reads, as it has always been
         Assert.Equal(
             ("status", "s1", "ok", 5, 2),

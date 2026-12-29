@@ -405,7 +405,7 @@ Full detail: [PRIVACY.md](PRIVACY.md).
 | Database | PostgreSQL 17 in Docker (`python tasks.py up`), migrations (`python tasks.py migrate`) | Verified |
 | Task runner | `python tasks.py up | test | eval | lint | migrate | sandbox | deps | serve | fmt | secrets | hooks` | Verified |
 | Code signing | not signed | Not built |
-| CI | a workflow exists but has never run | Not verified |
+| CI | Linux and Windows jobs on every push | The Windows job uses the real parser sandbox; no PostgreSQL or Docker there |
 
 ---
 
@@ -445,7 +445,7 @@ Deliberately **not** rules: "a password field on an unknown site" and "the page 
 
 | Measurement | Result |
 |---|---|
-| URL rules on synthetic samples | precision 1.000, recall 0.966 |
+| URL rules on synthetic samples | precision 0.965, recall 0.954 (2026-12-29) |
 | Email rules on synthetic samples | precision 1.000, recall 0.973 |
 | **URL rules on real phishing (E1, 133,195 URLs)** | **2.5% caught**; 22.9% of OpenPhish's fresh URLs |
 | **Live phishing pages, URL rules alone (D1 test half, 118 alive pages)** | 16.9% caught |

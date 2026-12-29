@@ -424,7 +424,7 @@ public class CoreSupervisorTests
         using var stop = new CancellationTokenSource();
         var run = Task.Run(() => supervisor.RunAsync(stop.Token));
         await Wait.Until(() => Answers(port).GetAwaiter().GetResult(), "the first start");
-        var pid = JsonDocument.Parse(File.ReadAllText(output)).RootElement.GetProperty("pid").GetInt32();
+        var pid = JsonElement.Parse(File.ReadAllText(output)).GetProperty("pid").GetInt32();
         Process.GetProcessById(pid).Kill();
         await Wait.Until(() => supervisor.Starts >= 2, "a second start", 30_000);
         await Wait.Until(() => Answers(port).GetAwaiter().GetResult(), "the second child to answer");

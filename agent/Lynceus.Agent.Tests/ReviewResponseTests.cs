@@ -44,7 +44,7 @@ public sealed class ReviewResponseTests
             using var limit = new CancellationTokenSource(RequestHandler.CoreDeadline + TimeSpan.FromSeconds(6));
             var frame = await FrameIO.ReadAsync(browser, limit.Token);
             Assert.NotNull(frame); // null: the agent hung up
-            return JsonDocument.Parse(frame).RootElement.Clone();
+            return JsonElement.Parse(frame);
         }
 
         Assert.Equal(code, (await Ask(ask)).GetProperty("error").GetString());

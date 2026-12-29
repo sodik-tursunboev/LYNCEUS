@@ -1,50 +1,50 @@
 {
-  "generated_at": "2026-11-14T20:21:25.650895Z",
+  "generated_at": "2026-12-29T12:22:34.085851Z",
   "engine_version": "1.0.0",
-  "ruleset_version": "1.2.0+dd2825455277",
+  "ruleset_version": "1.5.1+8b26647e2611",
   "kind": "url",
   "split": "dev",
   "samples_sha256": "415799284229c9c5de3fe39d1f8b849d32d7ac57dae114361b4370b461e7bb8c",
   "counts": {
     "n": 150,
-    "tp": 84,
-    "fp": 1,
+    "tp": 83,
+    "fp": 3,
     "tn": 16,
     "fn_benign": 0,
-    "abstain_pos": 3,
-    "abstain_neg": 46,
+    "abstain_pos": 4,
+    "abstain_neg": 44,
     "error_pos": 0,
     "error_neg": 0
   },
   "rates": {
-    "precision": 0.9882352941176471,
-    "recall": 0.9655172413793104,
+    "precision": 0.9651162790697675,
+    "recall": 0.9540229885057471,
     "recall_answered": 1.0,
-    "f1": 0.9767441860465116,
-    "flag_rate": 0.015873015873015872,
-    "abstain_rate": 0.32666666666666666,
+    "f1": 0.9595375722543352,
+    "flag_rate": 0.047619047619047616,
+    "abstain_rate": 0.32,
     "error_rate": 0.0,
     "precision_ci": {
-      "low": 0.9363282905147914,
-      "high": 0.9979202128883218
+      "low": 0.9023912882809042,
+      "high": 0.9880662020154285
     },
     "recall_ci": {
-      "low": 0.9034591754446504,
-      "high": 0.988204179564256
+      "low": 0.8876696642147789,
+      "high": 0.9819773116581049
     },
     "flag_rate_ci": {
-      "low": 0.00280749418283064,
-      "high": 0.08458525545283888
+      "low": 0.01632616874092256,
+      "high": 0.1309096792792932
     },
     "abstain_ci": {
-      "low": 0.2567582129056305,
-      "high": 0.40523147194178644
+      "low": 0.2506452900754418,
+      "high": 0.3983439980353374
     }
   },
   "latency": {
-    "p50_ms": 1.3399000017670915,
-    "p95_ms": 2.895199999329634,
-    "max_ms": 36.66370001155883
+    "p50_ms": 0.6085629997869546,
+    "p95_ms": 0.9521920001134276,
+    "max_ms": 21.308082999894395
   },
   "rules": [
     {
@@ -159,13 +159,13 @@
     },
     {
       "rule_id": "url.learned_domain",
-      "hits": 29,
-      "on_malicious": 28,
-      "on_benign": 1,
-      "precision": 0.9655172413793104,
+      "hits": 33,
+      "on_malicious": 30,
+      "on_benign": 3,
+      "precision": 0.9090909090909091,
       "precision_ci": {
-        "low": 0.8282447796220433,
-        "high": 0.9938867857749234
+        "low": 0.7642739420848934,
+        "high": 0.9685960587203024
       }
     },
     {
@@ -236,12 +236,12 @@
     },
     {
       "rule_id": "url.typosquat",
-      "hits": 13,
-      "on_malicious": 13,
+      "hits": 12,
+      "on_malicious": 12,
       "on_benign": 0,
       "precision": 1.0,
       "precision_ci": {
-        "low": 0.7719046248681998,
+        "low": 0.7575059904469021,
         "high": 1.0
       }
     },
@@ -268,7 +268,7 @@
         "url.login_path",
         "url.odd_port"
       ],
-      "latency_ms": 0.5495999939739704
+      "latency_ms": 0.5193219999455323
     },
     {
       "id": "u-002",
@@ -279,7 +279,7 @@
         "url.ip_literal",
         "url.login_path"
       ],
-      "latency_ms": 0.3159000043524429
+      "latency_ms": 0.27892499974768725
     },
     {
       "id": "u-004",
@@ -290,7 +290,7 @@
         "url.ip_literal",
         "url.login_path"
       ],
-      "latency_ms": 0.32730000384617597
+      "latency_ms": 0.19936499984396505
     },
     {
       "id": "u-006",
@@ -302,7 +302,7 @@
         "url.ip_obfuscated",
         "url.login_path"
       ],
-      "latency_ms": 0.21419998665805906
+      "latency_ms": 0.20371400023577735
     },
     {
       "id": "u-008",
@@ -314,7 +314,7 @@
         "url.login_path",
         "url.odd_port"
       ],
-      "latency_ms": 0.2106000029016286
+      "latency_ms": 0.19687199983309256
     },
     {
       "id": "u-010",
@@ -326,7 +326,7 @@
         "url.ip_obfuscated",
         "url.login_path"
       ],
-      "latency_ms": 0.2604000037536025
+      "latency_ms": 0.2445720001560403
     },
     {
       "id": "u-011",
@@ -337,7 +337,7 @@
         "url.ip_literal",
         "url.login_path"
       ],
-      "latency_ms": 0.23559998953714967
+      "latency_ms": 0.2111540002260881
     },
     {
       "id": "u-013",
@@ -349,7 +349,7 @@
         "url.login_path",
         "url.userinfo_deception"
       ],
-      "latency_ms": 36.66370001155883
+      "latency_ms": 21.308082999894395
     },
     {
       "id": "u-014",
@@ -360,7 +360,7 @@
         "url.login_path",
         "url.userinfo_deception"
       ],
-      "latency_ms": 1.9920999911846593
+      "latency_ms": 1.1118299998997827
     },
     {
       "id": "u-016",
@@ -372,7 +372,7 @@
         "url.login_path",
         "url.userinfo_deception"
       ],
-      "latency_ms": 1.9506999960867688
+      "latency_ms": 0.8893470003386028
     },
     {
       "id": "u-018",
@@ -384,7 +384,7 @@
         "url.login_path",
         "url.userinfo_deception"
       ],
-      "latency_ms": 1.7528000025777146
+      "latency_ms": 0.8247460000347928
     },
     {
       "id": "u-020",
@@ -396,7 +396,7 @@
         "url.login_path",
         "url.userinfo_deception"
       ],
-      "latency_ms": 2.26759999350179
+      "latency_ms": 0.7505989997298457
     },
     {
       "id": "u-022",
@@ -408,7 +408,7 @@
         "url.login_path",
         "url.userinfo_deception"
       ],
-      "latency_ms": 3.0962000018917024
+      "latency_ms": 0.6734819999110186
     },
     {
       "id": "u-023",
@@ -420,7 +420,7 @@
         "url.login_path",
         "url.mixed_script"
       ],
-      "latency_ms": 0.8409000001847744
+      "latency_ms": 0.4633740004464926
     },
     {
       "id": "u-024",
@@ -432,7 +432,7 @@
         "url.login_path",
         "url.mixed_script"
       ],
-      "latency_ms": 0.8524000004399568
+      "latency_ms": 0.4270889999133942
     },
     {
       "id": "u-026",
@@ -444,7 +444,7 @@
         "url.login_path",
         "url.mixed_script"
       ],
-      "latency_ms": 0.8513999928254634
+      "latency_ms": 0.443822999841359
     },
     {
       "id": "u-028",
@@ -456,7 +456,7 @@
         "url.login_path",
         "url.mixed_script"
       ],
-      "latency_ms": 0.9347000013804063
+      "latency_ms": 0.37518999988606083
     },
     {
       "id": "u-030",
@@ -469,7 +469,7 @@
         "url.login_path",
         "url.mixed_script"
       ],
-      "latency_ms": 1.1433999898144975
+      "latency_ms": 0.438268999914726
     },
     {
       "id": "u-032",
@@ -481,7 +481,7 @@
         "url.login_path",
         "url.mixed_script"
       ],
-      "latency_ms": 0.8571999933337793
+      "latency_ms": 0.3870880000249599
     },
     {
       "id": "u-033",
@@ -493,7 +493,7 @@
         "url.login_path",
         "url.mixed_script"
       ],
-      "latency_ms": 0.7259999983943999
+      "latency_ms": 0.47697199988760985
     },
     {
       "id": "u-035",
@@ -506,7 +506,7 @@
         "url.login_path",
         "url.mixed_script"
       ],
-      "latency_ms": 0.9586000087438151
+      "latency_ms": 0.43452999989312957
     },
     {
       "id": "u-037",
@@ -519,7 +519,7 @@
         "url.login_path",
         "url.mixed_script"
       ],
-      "latency_ms": 0.6730000022798777
+      "latency_ms": 0.39558500020575593
     },
     {
       "id": "u-039",
@@ -530,7 +530,7 @@
         "url.login_path",
         "url.typosquat"
       ],
-      "latency_ms": 0.9038999996846542
+      "latency_ms": 0.4787759999089758
     },
     {
       "id": "u-040",
@@ -541,7 +541,7 @@
         "url.brand_in_domain",
         "url.typosquat"
       ],
-      "latency_ms": 0.5133999948156998
+      "latency_ms": 0.3162140001222724
     },
     {
       "id": "u-042",
@@ -552,7 +552,7 @@
         "url.login_path",
         "url.typosquat"
       ],
-      "latency_ms": 0.930900001549162
+      "latency_ms": 0.5918679999012966
     },
     {
       "id": "u-044",
@@ -563,7 +563,7 @@
         "url.login_path",
         "url.typosquat"
       ],
-      "latency_ms": 0.6406000029528514
+      "latency_ms": 0.3909329998350586
     },
     {
       "id": "u-046",
@@ -573,7 +573,7 @@
       "rules": [
         "url.typosquat"
       ],
-      "latency_ms": 0.7622000121045858
+      "latency_ms": 0.45789999967382755
     },
     {
       "id": "u-048",
@@ -584,7 +584,7 @@
         "url.login_path",
         "url.typosquat"
       ],
-      "latency_ms": 1.090899997507222
+      "latency_ms": 0.45998199993846356
     },
     {
       "id": "u-049",
@@ -595,7 +595,7 @@
         "url.login_path",
         "url.typosquat"
       ],
-      "latency_ms": 0.5945000011706725
+      "latency_ms": 0.34661600011531846
     },
     {
       "id": "u-051",
@@ -606,17 +606,15 @@
         "url.login_path",
         "url.typosquat"
       ],
-      "latency_ms": 0.9181000059470534
+      "latency_ms": 0.4892169999948237
     },
     {
       "id": "u-053",
       "category": "lookalike_typo",
       "label": "malicious",
-      "state": "SUSPICIOUS",
-      "rules": [
-        "url.typosquat"
-      ],
-      "latency_ms": 0.7214999932330102
+      "state": "UNKNOWN",
+      "rules": [],
+      "latency_ms": 0.4936119999001676
     },
     {
       "id": "u-055",
@@ -626,7 +624,7 @@
       "rules": [
         "url.typosquat"
       ],
-      "latency_ms": 1.1089999898103997
+      "latency_ms": 0.45956199983265833
     },
     {
       "id": "u-057",
@@ -637,7 +635,7 @@
         "url.combosquat",
         "url.learned_domain"
       ],
-      "latency_ms": 1.744299996062182
+      "latency_ms": 0.6215579996933229
     },
     {
       "id": "u-058",
@@ -648,7 +646,7 @@
         "url.combosquat",
         "url.learned_domain"
       ],
-      "latency_ms": 3.3952000085264444
+      "latency_ms": 0.7340849997490295
     },
     {
       "id": "u-060",
@@ -659,17 +657,18 @@
         "url.combosquat",
         "url.login_path"
       ],
-      "latency_ms": 1.1151000071549788
+      "latency_ms": 0.628659000085463
     },
     {
       "id": "u-062",
       "category": "combosquat",
       "label": "malicious",
-      "state": "SUSPICIOUS",
+      "state": "MALICIOUS",
       "rules": [
-        "url.combosquat"
+        "url.combosquat",
+        "url.learned_domain"
       ],
-      "latency_ms": 0.9086999925784767
+      "latency_ms": 0.6348110000544693
     },
     {
       "id": "u-064",
@@ -680,28 +679,30 @@
         "url.combosquat",
         "url.login_path"
       ],
-      "latency_ms": 2.7683999942382798
+      "latency_ms": 0.5536270000447985
     },
     {
       "id": "u-066",
       "category": "combosquat",
       "label": "malicious",
-      "state": "SUSPICIOUS",
+      "state": "MALICIOUS",
       "rules": [
         "url.combosquat",
+        "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 2.1966000058455393
+      "latency_ms": 0.6567340001311095
     },
     {
       "id": "u-067",
       "category": "combosquat",
       "label": "malicious",
-      "state": "SUSPICIOUS",
+      "state": "MALICIOUS",
       "rules": [
-        "url.combosquat"
+        "url.combosquat",
+        "url.learned_domain"
       ],
-      "latency_ms": 2.4766999995335937
+      "latency_ms": 0.7641680003871443
     },
     {
       "id": "u-069",
@@ -713,7 +714,7 @@
         "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 2.921099992818199
+      "latency_ms": 0.7316559999708261
     },
     {
       "id": "u-071",
@@ -723,7 +724,7 @@
       "rules": [
         "url.combosquat"
       ],
-      "latency_ms": 1.9718999974429607
+      "latency_ms": 0.5684200000359851
     },
     {
       "id": "u-073",
@@ -735,7 +736,7 @@
         "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 1.479400001699105
+      "latency_ms": 0.8109890000014275
     },
     {
       "id": "u-075",
@@ -746,7 +747,7 @@
         "url.combosquat",
         "url.login_path"
       ],
-      "latency_ms": 2.19650000508409
+      "latency_ms": 0.5558729999393108
     },
     {
       "id": "u-076",
@@ -758,7 +759,7 @@
         "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 2.4837999953888357
+      "latency_ms": 0.7313229998544557
     },
     {
       "id": "u-078",
@@ -770,7 +771,7 @@
         "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 1.0137000062968582
+      "latency_ms": 0.7018890000836109
     },
     {
       "id": "u-080",
@@ -782,7 +783,7 @@
         "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 0.9347000013804063
+      "latency_ms": 0.6085629997869546
     },
     {
       "id": "u-081",
@@ -794,7 +795,7 @@
         "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 2.8411000093910843
+      "latency_ms": 0.7517829999414971
     },
     {
       "id": "u-082",
@@ -806,7 +807,7 @@
         "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 2.2354999964591116
+      "latency_ms": 0.6939810000403668
     },
     {
       "id": "u-084",
@@ -817,7 +818,7 @@
         "url.brand_in_subdomain",
         "url.login_path"
       ],
-      "latency_ms": 2.6840000064112246
+      "latency_ms": 0.6689380002171674
     },
     {
       "id": "u-086",
@@ -828,7 +829,7 @@
         "url.brand_in_subdomain",
         "url.login_path"
       ],
-      "latency_ms": 2.3056999925756827
+      "latency_ms": 0.6096900001466565
     },
     {
       "id": "u-088",
@@ -839,7 +840,7 @@
         "url.brand_in_subdomain",
         "url.login_path"
       ],
-      "latency_ms": 4.14410000666976
+      "latency_ms": 0.8082500003183668
     },
     {
       "id": "u-090",
@@ -851,19 +852,18 @@
         "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 4.01140000030864
+      "latency_ms": 0.7429369998135371
     },
     {
       "id": "u-091",
       "category": "brand_in_subdomain",
       "label": "malicious",
-      "state": "MALICIOUS",
+      "state": "SUSPICIOUS",
       "rules": [
         "url.brand_in_subdomain",
-        "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 2.4609999964013696
+      "latency_ms": 0.7582989996990364
     },
     {
       "id": "u-093",
@@ -875,7 +875,7 @@
         "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 1.4698999875690788
+      "latency_ms": 0.6844970002930495
     },
     {
       "id": "u-095",
@@ -885,7 +885,7 @@
       "rules": [
         "url.shortener"
       ],
-      "latency_ms": 1.2673000019276515
+      "latency_ms": 0.6094790001043293
     },
     {
       "id": "u-096",
@@ -895,7 +895,7 @@
       "rules": [
         "url.shortener"
       ],
-      "latency_ms": 1.3743999879807234
+      "latency_ms": 0.5412150003394345
     },
     {
       "id": "u-098",
@@ -905,7 +905,7 @@
       "rules": [
         "url.shortener"
       ],
-      "latency_ms": 2.980499994009733
+      "latency_ms": 0.7620709998263919
     },
     {
       "id": "u-100",
@@ -916,7 +916,7 @@
         "url.encoded_target",
         "url.open_redirect"
       ],
-      "latency_ms": 2.1071000082883984
+      "latency_ms": 1.005436000014015
     },
     {
       "id": "u-101",
@@ -926,7 +926,7 @@
       "rules": [
         "url.open_redirect"
       ],
-      "latency_ms": 2.7956999983871356
+      "latency_ms": 0.7727890001660853
     },
     {
       "id": "u-103",
@@ -936,7 +936,7 @@
       "rules": [
         "url.open_redirect"
       ],
-      "latency_ms": 1.8650999991223216
+      "latency_ms": 0.7814180003151705
     },
     {
       "id": "u-105",
@@ -946,7 +946,7 @@
       "rules": [
         "url.open_redirect"
       ],
-      "latency_ms": 2.0118999964324757
+      "latency_ms": 0.7358699999713281
     },
     {
       "id": "u-107",
@@ -957,7 +957,7 @@
         "url.encoded_target",
         "url.open_redirect"
       ],
-      "latency_ms": 2.7353000041330233
+      "latency_ms": 0.8930710000640829
     },
     {
       "id": "u-109",
@@ -967,7 +967,7 @@
       "rules": [
         "url.open_redirect"
       ],
-      "latency_ms": 1.8385000003036112
+      "latency_ms": 0.7658859999537526
     },
     {
       "id": "u-110",
@@ -977,7 +977,7 @@
       "rules": [
         "url.open_redirect"
       ],
-      "latency_ms": 2.1099000005051494
+      "latency_ms": 0.7770729998810566
     },
     {
       "id": "u-112",
@@ -987,7 +987,7 @@
       "rules": [
         "url.open_redirect"
       ],
-      "latency_ms": 2.0539999968605116
+      "latency_ms": 0.681810000060068
     },
     {
       "id": "u-114",
@@ -996,10 +996,11 @@
       "state": "MALICIOUS",
       "rules": [
         "url.combosquat",
+        "url.learned_domain",
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 1.1917000083485618
+      "latency_ms": 0.6560390002050553
     },
     {
       "id": "u-115",
@@ -1011,7 +1012,7 @@
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 2.0143000001553446
+      "latency_ms": 0.7242409997161303
     },
     {
       "id": "u-117",
@@ -1024,19 +1025,18 @@
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 2.590099989902228
+      "latency_ms": 0.6169050002426957
     },
     {
       "id": "u-119",
       "category": "credential_harvest",
       "label": "malicious",
-      "state": "MALICIOUS",
+      "state": "SUSPICIOUS",
       "rules": [
-        "url.learned_domain",
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 2.492199986591004
+      "latency_ms": 0.7137949996831594
     },
     {
       "id": "u-121",
@@ -1049,7 +1049,7 @@
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 2.3435000039171427
+      "latency_ms": 0.7403969998449611
     },
     {
       "id": "u-123",
@@ -1062,7 +1062,7 @@
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 2.3692999966442585
+      "latency_ms": 0.6454619997384725
     },
     {
       "id": "u-124",
@@ -1074,7 +1074,7 @@
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 2.101199992466718
+      "latency_ms": 0.7749759997750516
     },
     {
       "id": "u-126",
@@ -1086,7 +1086,7 @@
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 1.2891999940620735
+      "latency_ms": 0.8679299999130308
     },
     {
       "id": "u-128",
@@ -1096,7 +1096,7 @@
       "rules": [
         "url.dangerous_scheme"
       ],
-      "latency_ms": 0.13529999705497175
+      "latency_ms": 0.16340100000888924
     },
     {
       "id": "u-129",
@@ -1106,7 +1106,7 @@
       "rules": [
         "url.dangerous_scheme"
       ],
-      "latency_ms": 0.10609999299049377
+      "latency_ms": 0.1754939999045746
     },
     {
       "id": "u-131",
@@ -1116,7 +1116,7 @@
       "rules": [
         "url.dangerous_scheme"
       ],
-      "latency_ms": 0.1066999975591898
+      "latency_ms": 0.12660499987759977
     },
     {
       "id": "u-133",
@@ -1129,7 +1129,7 @@
         "url.learned_domain",
         "url.login_path"
       ],
-      "latency_ms": 0.7065000099828467
+      "latency_ms": 0.8552729996154085
     },
     {
       "id": "u-135",
@@ -1141,7 +1141,7 @@
         "url.odd_port",
         "url.typosquat"
       ],
-      "latency_ms": 0.8496000082232058
+      "latency_ms": 0.48548999984632246
     },
     {
       "id": "u-137",
@@ -1152,7 +1152,7 @@
         "url.excessive_length",
         "url.login_path"
       ],
-      "latency_ms": 2.7411999908508733
+      "latency_ms": 1.1881810000886617
     },
     {
       "id": "u-138",
@@ -1163,7 +1163,7 @@
         "url.open_redirect",
         "url.userinfo_deception"
       ],
-      "latency_ms": 1.917800007504411
+      "latency_ms": 0.9521920001134276
     },
     {
       "id": "u-139",
@@ -1174,7 +1174,7 @@
         "url.open_redirect",
         "url.userinfo_deception"
       ],
-      "latency_ms": 1.8519000004744157
+      "latency_ms": 0.8385609999095323
     },
     {
       "id": "u-141",
@@ -1185,7 +1185,7 @@
         "url.open_redirect",
         "url.typosquat"
       ],
-      "latency_ms": 1.0302999871782959
+      "latency_ms": 0.6949099997655139
     },
     {
       "id": "u-143",
@@ -1197,7 +1197,7 @@
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 1.7051000031642616
+      "latency_ms": 0.7272560001183592
     },
     {
       "id": "u-145",
@@ -1209,7 +1209,7 @@
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 2.895199999329634
+      "latency_ms": 0.7395800002996111
     },
     {
       "id": "u-147",
@@ -1222,7 +1222,7 @@
         "url.login_path",
         "url.prefilled_identity"
       ],
-      "latency_ms": 2.4004000006243587
+      "latency_ms": 0.7195959997261525
     },
     {
       "id": "u-148",
@@ -1233,7 +1233,7 @@
         "url.open_redirect",
         "url.typosquat"
       ],
-      "latency_ms": 1.4484999992419034
+      "latency_ms": 0.7140870002331212
     },
     {
       "id": "u-150",
@@ -1244,7 +1244,7 @@
         "url.open_redirect",
         "url.userinfo_deception"
       ],
-      "latency_ms": 1.7444999975850806
+      "latency_ms": 1.0439129996484553
     },
     {
       "id": "u-151",
@@ -1252,7 +1252,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.2385000009089708
+      "latency_ms": 0.5933299999014707
     },
     {
       "id": "u-152",
@@ -1260,7 +1260,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.3438000023597851
+      "latency_ms": 0.6584380003005208
     },
     {
       "id": "u-154",
@@ -1268,7 +1268,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.4367999974638224
+      "latency_ms": 0.9037599998009682
     },
     {
       "id": "u-156",
@@ -1276,7 +1276,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.5325999993365258
+      "latency_ms": 0.6886989999657089
     },
     {
       "id": "u-158",
@@ -1284,7 +1284,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.3739999994868413
+      "latency_ms": 0.6187800004227029
     },
     {
       "id": "u-160",
@@ -1292,7 +1292,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.6288000042550266
+      "latency_ms": 0.6796940001549956
     },
     {
       "id": "u-161",
@@ -1300,7 +1300,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.9958000048063695
+      "latency_ms": 0.539403999937349
     },
     {
       "id": "u-163",
@@ -1308,7 +1308,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.45310000132303685
+      "latency_ms": 0.24307900002895622
     },
     {
       "id": "u-164",
@@ -1316,7 +1316,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.2018999948631972
+      "latency_ms": 0.1568019997648662
     },
     {
       "id": "u-166",
@@ -1324,7 +1324,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.15759999223519117
+      "latency_ms": 0.12844899993069703
     },
     {
       "id": "u-168",
@@ -1332,7 +1332,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 0.11610001092776656
+      "latency_ms": 0.11143800020363415
     },
     {
       "id": "u-170",
@@ -1340,7 +1340,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.11049999739043415
+      "latency_ms": 0.10226399990642676
     },
     {
       "id": "u-172",
@@ -1348,7 +1348,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.10699999984353781
+      "latency_ms": 0.12909399993077386
     },
     {
       "id": "u-173",
@@ -1356,7 +1356,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.10269999620504677
+      "latency_ms": 0.22903399985807482
     },
     {
       "id": "u-175",
@@ -1364,7 +1364,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.11549999180715531
+      "latency_ms": 0.13009299982513767
     },
     {
       "id": "u-177",
@@ -1372,7 +1372,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.16060000052675605
+      "latency_ms": 0.0933620003706892
     },
     {
       "id": "u-179",
@@ -1380,7 +1380,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.16450000111944973
+      "latency_ms": 0.08839099973556586
     },
     {
       "id": "u-181",
@@ -1388,7 +1388,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 0.19809999503195286
+      "latency_ms": 0.09284699990530498
     },
     {
       "id": "u-182",
@@ -1396,7 +1396,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.1984000118682161
+      "latency_ms": 0.09485300006417674
     },
     {
       "id": "u-184",
@@ -1404,7 +1404,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.18039999122265726
+      "latency_ms": 0.09020100014822674
     },
     {
       "id": "u-185",
@@ -1412,7 +1412,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.18220000492874533
+      "latency_ms": 0.0973109999904409
     },
     {
       "id": "u-187",
@@ -1420,7 +1420,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.16989999858196825
+      "latency_ms": 0.10311699998055701
     },
     {
       "id": "u-189",
@@ -1428,7 +1428,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.1748000067891553
+      "latency_ms": 0.11171200003445847
     },
     {
       "id": "u-191",
@@ -1436,7 +1436,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.1841000048443675
+      "latency_ms": 0.18059200010611676
     },
     {
       "id": "u-193",
@@ -1444,7 +1444,7 @@
       "label": "benign",
       "state": "BENIGN",
       "rules": [],
-      "latency_ms": 0.18820000695995986
+      "latency_ms": 0.10545600025579915
     },
     {
       "id": "u-194",
@@ -1452,7 +1452,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 2.0671999955084175
+      "latency_ms": 0.5745150001530419
     },
     {
       "id": "u-196",
@@ -1462,7 +1462,7 @@
       "rules": [
         "url.brand_in_domain"
       ],
-      "latency_ms": 1.3598999939858913
+      "latency_ms": 0.5751019998569973
     },
     {
       "id": "u-198",
@@ -1470,7 +1470,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 0.5261000042082742
+      "latency_ms": 0.43641000002025976
     },
     {
       "id": "u-199",
@@ -1478,15 +1478,17 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 0.598999991780147
+      "latency_ms": 0.44320099959804793
     },
     {
       "id": "u-201",
       "category": "benign_idn",
       "label": "benign",
-      "state": "UNKNOWN",
-      "rules": [],
-      "latency_ms": 0.40940000326372683
+      "state": "SUSPICIOUS",
+      "rules": [
+        "url.learned_domain"
+      ],
+      "latency_ms": 0.8175550001396914
     },
     {
       "id": "u-203",
@@ -1494,15 +1496,17 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 0.43679999362211674
+      "latency_ms": 0.42297399977542227
     },
     {
       "id": "u-205",
       "category": "benign_idn",
       "label": "benign",
-      "state": "UNKNOWN",
-      "rules": [],
-      "latency_ms": 0.3935999993700534
+      "state": "SUSPICIOUS",
+      "rules": [
+        "url.learned_domain"
+      ],
+      "latency_ms": 0.38436199974967167
     },
     {
       "id": "u-206",
@@ -1512,7 +1516,7 @@
       "rules": [
         "url.shortener"
       ],
-      "latency_ms": 1.0198999952990562
+      "latency_ms": 0.5802529999527906
     },
     {
       "id": "u-207",
@@ -1522,7 +1526,7 @@
       "rules": [
         "url.shortener"
       ],
-      "latency_ms": 1.324099997873418
+      "latency_ms": 0.6572980000782991
     },
     {
       "id": "u-209",
@@ -1532,7 +1536,7 @@
       "rules": [
         "url.shortener"
       ],
-      "latency_ms": 1.3957000046502799
+      "latency_ms": 0.6243230000109179
     },
     {
       "id": "u-211",
@@ -1540,7 +1544,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.8071000085910782
+      "latency_ms": 0.7589820002067427
     },
     {
       "id": "u-212",
@@ -1548,7 +1552,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.6177000070456415
+      "latency_ms": 0.7428680000884924
     },
     {
       "id": "u-214",
@@ -1556,7 +1560,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 2.5353999953949824
+      "latency_ms": 1.3952660001450568
     },
     {
       "id": "u-216",
@@ -1564,7 +1568,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.5044000028865412
+      "latency_ms": 0.6746800004293618
     },
     {
       "id": "u-218",
@@ -1572,7 +1576,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.6085999959614128
+      "latency_ms": 0.8429360000263841
     },
     {
       "id": "u-220",
@@ -1580,7 +1584,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.7749000107869506
+      "latency_ms": 0.6831929999862041
     },
     {
       "id": "u-221",
@@ -1588,7 +1592,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.3132000021869317
+      "latency_ms": 0.5769220001639042
     },
     {
       "id": "u-222",
@@ -1596,7 +1600,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.2775999930454418
+      "latency_ms": 0.564632000077836
     },
     {
       "id": "u-224",
@@ -1604,7 +1608,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.47050000668969
+      "latency_ms": 0.5611680003312358
     },
     {
       "id": "u-226",
@@ -1612,7 +1616,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.5541999891865999
+      "latency_ms": 0.6333960000119987
     },
     {
       "id": "u-227",
@@ -1622,7 +1626,7 @@
       "rules": [
         "url.login_path"
       ],
-      "latency_ms": 1.8164000066462904
+      "latency_ms": 0.9712570004012377
     },
     {
       "id": "u-228",
@@ -1632,7 +1636,7 @@
       "rules": [
         "url.login_path"
       ],
-      "latency_ms": 2.3541999980807304
+      "latency_ms": 0.7931990003271494
     },
     {
       "id": "u-230",
@@ -1640,7 +1644,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.7229999939445406
+      "latency_ms": 0.7843289999982517
     },
     {
       "id": "u-232",
@@ -1648,7 +1652,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.4348999975482002
+      "latency_ms": 0.6933359995855426
     },
     {
       "id": "u-233",
@@ -1658,7 +1662,7 @@
       "rules": [
         "url.ip_literal"
       ],
-      "latency_ms": 0.23009999131318182
+      "latency_ms": 0.21655899990946637
     },
     {
       "id": "u-234",
@@ -1668,7 +1672,7 @@
       "rules": [
         "url.ip_literal"
       ],
-      "latency_ms": 0.17729999672155827
+      "latency_ms": 0.1587279998602753
     },
     {
       "id": "u-235",
@@ -1678,7 +1682,7 @@
       "rules": [
         "url.ip_literal"
       ],
-      "latency_ms": 0.1579000090714544
+      "latency_ms": 0.2006980002988712
     },
     {
       "id": "u-237",
@@ -1686,7 +1690,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 0.08120000711642206
+      "latency_ms": 0.08269099998869933
     },
     {
       "id": "u-238",
@@ -1694,7 +1698,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 0.07140000525396317
+      "latency_ms": 0.06581900015589781
     },
     {
       "id": "u-240",
@@ -1702,7 +1706,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.3399000017670915
+      "latency_ms": 0.5367829999158857
     },
     {
       "id": "u-241",
@@ -1710,7 +1714,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.3558999926317483
+      "latency_ms": 0.5916710001656611
     },
     {
       "id": "u-243",
@@ -1718,7 +1722,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.4128999901004136
+      "latency_ms": 0.6844549998277216
     },
     {
       "id": "u-245",
@@ -1726,7 +1730,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 2.07280000904575
+      "latency_ms": 0.5739389998780098
     },
     {
       "id": "u-247",
@@ -1734,7 +1738,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.4719000027980655
+      "latency_ms": 0.7063549996928487
     },
     {
       "id": "u-248",
@@ -1745,7 +1749,7 @@
         "url.host_shape",
         "url.learned_domain"
       ],
-      "latency_ms": 0.6549999961862341
+      "latency_ms": 0.812026999938098
     },
     {
       "id": "u-249",
@@ -1753,7 +1757,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.2743999977828935
+      "latency_ms": 0.5817310002385057
     },
     {
       "id": "u-251",
@@ -1761,7 +1765,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.35420000879094
+      "latency_ms": 0.5650139996760117
     },
     {
       "id": "u-253",
@@ -1769,7 +1773,7 @@
       "label": "benign",
       "state": "UNKNOWN",
       "rules": [],
-      "latency_ms": 1.5739999944344163
+      "latency_ms": 0.7134260004022508
     }
   ]
 }
