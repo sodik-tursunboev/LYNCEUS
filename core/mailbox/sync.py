@@ -85,6 +85,7 @@ class State:
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        self.look_only = False  # read the position, write nothing: this mail stays new to the core
         self.history_id: str | None = None
         self.seen: deque[str] = deque(maxlen=SEEN_LIMIT)
         self.attempts: dict[str, int] = {}
@@ -101,7 +102,7 @@ class State:
             self.attempts = {
                 k: int(v) for k, v in data.get("attempts", {}).items() if isinstance(v, int)
             }
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, TypeError, AttributeError):
             pass  # no file yet, or damaged: start "not connected"; the look-back covers the gap
 
     def _remember(self, key: str) -> None:
@@ -120,6 +121,8 @@ class State:
         self.attempts.pop(key, None)
 
     def save(self) -> None:
+        if self.look_only:
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         body = {"history_id": self.history_id, "seen": list(self.seen), "attempts": self.attempts}
