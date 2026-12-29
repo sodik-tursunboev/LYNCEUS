@@ -232,11 +232,11 @@ describe("continuing anyway", () => {
 describe("status", () => {
   it("reports the agent up with its counts", async () => {
     const t = setup(() => ({ type: "status", id: "1", agent: "ok", judged: 7, waiting: 2 }));
-    expect(await t.guard.status()).toEqual({ agent: "up", judged: 7, waiting: 2 });
+    expect(await t.guard.status()).toEqual({ agent: "up", judged: 7, waiting: 2, core: "up" });
   });
   it("reports the agent down when it cannot answer", async () => {
     const t = setup(() => err("agent_unavailable"));
-    expect(await t.guard.status()).toEqual({ agent: "down", judged: 0, waiting: 0 });
+    expect(await t.guard.status()).toEqual({ agent: "down", judged: 0, waiting: 0, core: "down" });
     expect(t.browser.badges.at(-1)).toMatchObject({ text: "!" });
   });
 });

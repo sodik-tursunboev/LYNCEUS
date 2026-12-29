@@ -39,6 +39,7 @@ const inTime: Later = (run, ms) => void setTimeout(() => void run(), ms);
  */
 export class Guard {
   private readonly tabs = new Map<number, Tab>();
+  private coreDown = false; // the last check failed because the agent could not reach its analysis engine
   private readonly reasking = new Set<string>(); // "tab address" pairs whose one re-ask is waiting
 
   constructor(
@@ -106,6 +107,7 @@ export class Guard {
       this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
       return;
     }
+    this.coreDown = false;
     this.badge("ok");
     const entry = await this.remember(url, key, reply);
     if (reply.deeperAfterS !== undefined) this.askAgainLater(tabId, url, key, entry.state, reply.deeperAfterS);
@@ -180,18 +182,24 @@ export class Guard {
     return { ok: true };
   }
 
-  async status(): Promise<{ agent: LinkState; judged: number; waiting: number }> {
+  /** The agent answers this one without its engine, so an answer is not yet protection: the last check says whether pages are judged. */
+  async status(): Promise<{ agent: LinkState; judged: number; waiting: number; core: LinkState }> {
     const reply = await this.link.request({ type: "status" }, 3000);
     if (reply.type === "status") {
-      this.badge("ok");
-      return { agent: "up", judged: reply.judged, waiting: reply.waiting };
+      this.badge(this.coreDown ? "core" : "ok");
+      return { agent: "up", judged: reply.judged, waiting: reply.waiting, core: this.coreDown ? "down" : "up" };
     }
     this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
-    return { agent: "down", judged: 0, waiting: 0 };
+    return { agent: "down", judged: 0, waiting: 0, core: "down" };
   }
 
   forgetTab(tabId: number): void {
     this.tabs.delete(tabId);
+  }
+
+  /** Any answer means the agent is there; whether pages are judged is a different question. */
+  linkChanged(state: LinkState): void {
+    this.badge(state === "down" ? "down" : this.coreDown ? "core" : "ok");
   }
 
   badge(state: "ok" | "down" | "core"): void {
@@ -202,7 +210,10 @@ export class Guard {
 
   private afterFailure(code: string): void {
     if (code === AGENT_DOWN || code === AGENT_SLOW) this.badge("down");
-    else if (code === "core_unavailable") this.badge("core");
+    else if (code === "core_unavailable") {
+      this.coreDown = true;
+      this.badge("core");
+    }
     // anything else (a refusal of one message) says nothing about protection
   }
 

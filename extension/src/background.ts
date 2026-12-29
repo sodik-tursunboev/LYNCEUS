@@ -8,7 +8,7 @@ const kv = sessionKV(chrome.storage.session);
 let guard: Guard | undefined;
 
 const link = new NativeLink(chrome.runtime, (state) => {
-  if (guard) guard.badge(state === "up" ? "ok" : "down");
+  guard?.linkChanged(state);
 });
 
 guard = new Guard(

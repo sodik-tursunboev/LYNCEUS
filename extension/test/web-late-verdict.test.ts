@@ -12,7 +12,7 @@ function setup() {
   const port = fakePort();
   const kv = memoryKV();
   const browser = fakeBrowser();
-  const link = new NativeLink({ connectNative: () => port as unknown as chrome.runtime.Port }, (s) => guard.badge(s === "up" ? "ok" : "down"));
+  const link = new NativeLink({ connectNative: () => port as unknown as chrome.runtime.Port }, (s) => guard.linkChanged(s));
   const guard: Guard = new Guard(link, new VerdictCache(kv), new Overrides(kv), new RuleBook(kv), browser);
   return { port, browser, guard };
 }
