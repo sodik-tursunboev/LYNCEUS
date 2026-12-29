@@ -23,3 +23,11 @@ describe("the intake", () => {
     expect(readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8")).toContain("onFile(f.name, bytes)");
   });
 });
+
+it("does not promise that nothing leaves the computer: two settings the core does not list can send something", () => {
+  for (const f of ["workbench.tsx", "tabs.tsx"]) {
+    const text = readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+    expect(text, f).not.toMatch(/nothing leaves/i);
+    expect(text, f).toContain("OWN_SETTINGS");
+  }
+});

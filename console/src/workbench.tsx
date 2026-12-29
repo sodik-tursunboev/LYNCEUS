@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { ApiError, type Api } from "./api";
 import {
-  dropProblem, LIMITS, plainName, ROLE_TEXT, classifyPaste, destination, explainFact, formatBytes, hashRows, relativeTime, rolesPresent, sha256Hex, sizeProblem, sortLinks, sortSignals, urlParts,
+  dropProblem, LIMITS, OWN_SETTINGS, plainName, ROLE_TEXT, classifyPaste, destination, explainFact, formatBytes, hashRows, relativeTime, rolesPresent, sha256Hex, sizeProblem, sortLinks, sortSignals, urlParts,
 } from "./analysis";
 import { when } from "./format";
 import { Icon, type IconName } from "./Icon";
@@ -155,8 +155,8 @@ function PrivacyNote({ intel }: { intel: IntelHealth | null }) {
     <p className="privacy">
       <Icon name="LockKey" weight="duotone" size={16} />
       {intel === null ? "Analysed on this computer by Lynceus's own engine."
-        : outside.length === 0 ? "Analysed on this computer. No outside service is asked: nothing leaves your machine."
-        : `Analysed on this computer. Outside lookups are on (${outside.map((p) => p.provider).join(", ")}); only a registered domain name is ever sent, never a full link, a message or a file.`}
+        : outside.length === 0 ? `Analysed on this computer. No outside provider is turned on. ${OWN_SETTINGS}`
+        : `Analysed on this computer. Outside lookups are on (${outside.map((p) => p.provider).join(", ")}); they get only a registered domain name, never a full link, a message or a file. ${OWN_SETTINGS}`}
     </p>
   );
 }

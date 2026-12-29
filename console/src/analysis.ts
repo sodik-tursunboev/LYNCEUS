@@ -144,6 +144,9 @@ export const dropProblem = (count: number): string | null => (count > 1 ? `Those
 export const plainName = (name: string): string =>
   name.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
 
+/** Not in the core's list of providers, so a page that names them all must name these too. */
+export const OWN_SETTINGS = "Two settings of their own are not listed: LYNCEUS_FILE_REPUTATION sends the fingerprint of a downloaded program to VirusTotal, and LYNCEUS_AUTO_DETONATION opens risky links in the sandboxed browser.";
+
 export type Pasted = "empty" | "url" | "email" | "unclear";
 
 /** What a pasted block of text most likely is: a link, or the source of a message. */
