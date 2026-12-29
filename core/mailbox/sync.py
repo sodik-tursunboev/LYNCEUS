@@ -218,6 +218,9 @@ class Mailbox:
             )
             self.backoff_until = self._clock() + min(wait, 900.0)
             log.warning("mailbox poll stopped: %s", e.kind)
+        except Exception:
+            self.stats.last_error = "internal"  # e.g. nothing can be stored: not "connected"
+            raise
         self.stats.last_poll = self._clock()
 
     # ---- the three situations -------------------------------------------------------------

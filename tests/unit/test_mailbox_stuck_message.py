@@ -189,3 +189,20 @@ def test_the_count_survives_a_restart(rig: Rig) -> None:
     rig.poll()
     assert rig.analysed == 8
     assert rig.box.stats.gave_up <= 1
+
+
+def test_a_mailbox_whose_verdicts_cannot_be_stored_does_not_look_healthy(rig: Rig) -> None:
+    from core.mailbox.service import MailboxService
+
+    rig.poll()
+    rig.unstorable.add(analyze(mail(0)).input_sha256.encode())
+    rig.fake.add("m0", mail(0))
+    token: Any = type("Token", (), {"load": staticmethod(lambda: "r")})()
+    service = MailboxService(rig.box, token, None, 1.0)
+    assert service.status()["state"] == "connected"
+    with pytest.raises(ValueError, match="cannot be written"):
+        rig.poll()
+    assert service.status()["state"] == "error"  # it was "connected": all in order
+    rig.unstorable.clear()
+    rig.poll()
+    assert service.status()["state"] == "connected" and rig.analysed == 1
