@@ -48,8 +48,7 @@ export class NativeLink {
 
   /**
    * Always resolves. A missing agent, a dropped port and a slow agent all come back as error replies.
-   * The native host answers one question at a time, so with several tabs opening an answer can come
-   * after the time-out; `late` gets it then. A verdict must not be lost because it was slow.
+   * With many tabs opening at once an answer can come after the time-out; `late` gets it then. A verdict must not be lost because it was slow.
    */
   request(req: Request, timeoutMs = 6000, late?: Late): Promise<Reply> {
     const id = `${++this.seq}-${Math.random().toString(36).slice(2, 8)}`;

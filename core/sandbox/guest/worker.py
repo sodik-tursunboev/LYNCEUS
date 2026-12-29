@@ -46,7 +46,7 @@ def handle(header: dict[str, Any], body: bytes) -> dict[str, Any]:
     if op == "inspect_bytes":  # a whole file: the body is the file
         import filescan
 
-        return {"ok": True, **filescan.inspect_standalone(body)}
+        return {"ok": True, **filescan.inspect_standalone(body, header.get("page") is True)}
     if op == "macro_excerpt":  # the macro code of a file, or of one part of a message
         import filescan
         import mailparse

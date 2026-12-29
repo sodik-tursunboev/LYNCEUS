@@ -12,12 +12,14 @@ IMAGES = {"png", "jpeg", "gif", "bmp", "tiff", "webp"}
 ARCHIVES = {"zip", "gz", "bz2", "xz", "tar"}
 
 
-def inspect_standalone(data: bytes) -> dict[str, Any]:
+def inspect_standalone(data: bytes, page: bool = False) -> dict[str, Any]:
     """A whole file (not a message part): its real type, the scan of its contents and, for a web
-    page, the same smuggling indicators as an HTML attachment."""
+    page, the same smuggling indicators as an HTML attachment. `page`: its name says it opens in
+    the browser, which then reads it as a page whatever its first bytes are."""
     from limits import MAX_HTML_CHARS
 
     magic: str | None = detect_magic(data[:600])
+    inside = inspect_data(data)
     html: dict[str, Any] | None = None
     active: list[str] = []
     if magic in ("html", "svg"):
@@ -29,7 +31,16 @@ def inspect_standalone(data: bytes) -> dict[str, Any]:
         html = dict(budget.stats)
         if magic == "svg":
             active = htmlscan.svg_active(text)  # H1 C2
-    return {"magic": magic, "file": inspect_data(data), "html": html, "active": active}
+    elif page:
+        import contentscan
+        import htmlscan
+
+        budget = htmlscan.Budget()
+        htmlscan.scan_html(contentscan.to_text(data)[:MAX_HTML_CHARS], "1", budget)
+        html = dict(budget.stats)
+        if inside["kind"] in ("content", "none"):  # what else it is stays reported
+            inside = contentscan.scan_text_file(data, "html")
+    return {"magic": magic, "file": inside, "html": html, "active": active}
 
 
 def macro_excerpt(data: bytes) -> str:

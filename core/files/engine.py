@@ -56,7 +56,8 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _HOST = re.compile(r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
 log = logging.getLogger(__name__)
-InspectBytes = Callable[[bytes], sandbox.Result]
+_PAGE_NAMES = frozenset({"html", "htm", "xhtml", "xhtm", "xht", "shtml", "shtm"})
+InspectBytes = Callable[..., sandbox.Result]  # (data, page=False)
 
 
 class _Frozen(BaseModel):
@@ -101,8 +102,9 @@ class FileAnalysis(_Frozen):
     origin_host: str | None
 
 
-def run_inspect_bytes(data: bytes) -> sandbox.Result:
-    return sandbox.run("main.py", sandbox.frame({"op": "inspect_bytes"}, data), mail.INSPECT_LIMITS)
+def run_inspect_bytes(data: bytes, page: bool = False) -> sandbox.Result:
+    header: dict[str, object] = {"op": "inspect_bytes", "page": page}
+    return sandbox.run("main.py", sandbox.frame(header, data), mail.INSPECT_LIMITS)
 
 
 def _flags(name: str) -> tuple[str, list[str]]:
@@ -266,7 +268,7 @@ def analyze_file(
         return stopped(VerdictState.UNKNOWN, why, "too_large")
     if data is not None:
         try:
-            result = run(data)
+            result = run(data, page=True) if _ext(clean) in _PAGE_NAMES else run(data)
         except sandbox.SandboxUnavailable:
             why = "The parser sandbox is not available, so the file was not opened."
             return stopped(VerdictState.ERROR, why, "sandbox_unavailable")

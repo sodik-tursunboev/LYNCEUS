@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Guard } from "../src/guard";
 import type { NativeLink } from "../src/native";
-import type { Reply } from "../src/protocol";
+import { parseReply, type Reply } from "../src/protocol";
 import { Overrides, RuleBook, VerdictCache } from "../src/store";
 import { fakeBrowser, memoryKV, scriptedLink } from "./helpers";
 
@@ -36,6 +36,17 @@ describe("with the analysis engine down", () => {
     await t.guard.onNavigation(nav("https://b.test/"));
     expect(await t.guard.status()).toMatchObject({ agent: "up", core: "up" });
     expect(t.browser.badges.at(-1)?.text).toBe("");
+  });
+
+  it("the popup says so before any page was checked, when the agent reports it", async () => {
+    const reply = parseReply({ v: 1, type: "status", id: "1", agent: "ok", judged: 0, waiting: 0, core: "down" });
+    const link = scriptedLink(() => reply as Reply);
+    const kv = memoryKV();
+    const browser = fakeBrowser();
+    const guard = new Guard(link as unknown as NativeLink, new VerdictCache(kv), new Overrides(kv), new RuleBook(kv), browser);
+    expect(await guard.status()).toMatchObject({ agent: "up", core: "down" });
+    expect(browser.badges.at(-1)?.text).toBe("?");
+    expect(parseReply({ v: 1, type: "status", id: "1", agent: "ok", judged: 0, waiting: 0, core: "maybe" })).not.toHaveProperty("core");
   });
 
   it.each([

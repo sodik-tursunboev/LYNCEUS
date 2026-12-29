@@ -304,7 +304,7 @@ def scan(raw: bytes) -> dict[str, Any]:
         magic = detect_magic(data)
 
         active: list[str] = []
-        page_name = magic is None and _PAGE_NAME.search(filename or "")  # opens in the browser
+        page_name = _PAGE_NAME.search(filename or "")  # opens in the browser, whatever it holds
         if ctype in _HTML_TYPES or magic in ("html", "svg") or page_name:
             for text in _texts(data, node.get_content_charset()):
                 if len(text) > MAX_HTML_CHARS:

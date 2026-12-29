@@ -248,12 +248,13 @@ export class Guard {
     return { ok: true };
   }
 
-  /** The agent answers this one without its engine, so an answer is not yet protection: the last check says whether pages are judged. */
+  /** The agent answers this one without its engine, so an answer is not yet protection: the agent says whether the engine is there, the last check whether pages are judged. */
   async status(): Promise<{ agent: LinkState; judged: number; waiting: number; core: LinkState }> {
     const reply = await this.link.request({ type: "status" }, 3000);
     if (reply.type === "status") {
-      this.badge(this.coreDown ? "core" : "ok");
-      return { agent: "up", judged: reply.judged, waiting: reply.waiting, core: this.coreDown ? "down" : "up" };
+      const down = this.coreDown || reply.core === "down";
+      this.badge(down ? "core" : "ok");
+      return { agent: "up", judged: reply.judged, waiting: reply.waiting, core: down ? "down" : "up" };
     }
     this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
     return { agent: "down", judged: 0, waiting: 0, core: "down" };

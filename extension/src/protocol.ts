@@ -32,6 +32,8 @@ export interface StatusReply {
   agent: string;
   judged: number;
   waiting: number;
+  /** Whether the agent can reach its analysis engine. An older agent does not say. */
+  core?: "up" | "down";
 }
 export type Reply = VerdictReply | ErrorReply | OverrideOk | StatusReply;
 
@@ -87,7 +89,10 @@ export function parseReply(raw: unknown): Reply | null {
     case "status": {
       const agent = str(raw.agent, 32);
       if (id === null || agent === null || typeof raw.judged !== "number" || typeof raw.waiting !== "number") return null;
-      return { type: "status", id, agent, judged: raw.judged, waiting: raw.waiting };
+      return {
+        type: "status", id, agent, judged: raw.judged, waiting: raw.waiting,
+        ...(raw.core === "up" || raw.core === "down" ? { core: raw.core } : {}),
+      };
     }
     default:
       return null;

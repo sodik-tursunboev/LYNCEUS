@@ -90,9 +90,9 @@ def in_process_inspect(raw: bytes, path: str) -> sandbox.Result:
     return ok_result(json.dumps(reply).encode())
 
 
-def in_process_file(data: bytes) -> sandbox.Result:
+def in_process_file(data: bytes, page: bool = False) -> sandbox.Result:
     """The same, for a whole file (op "inspect_bytes")."""
-    return ok_result(json.dumps({"ok": True, **filescan.inspect_standalone(data)}).encode())
+    return ok_result(json.dumps({"ok": True, **filescan.inspect_standalone(data, page)}).encode())
 
 
 def parsed(raw: bytes) -> MessageScan:

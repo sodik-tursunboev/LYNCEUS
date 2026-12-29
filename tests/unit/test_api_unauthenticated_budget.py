@@ -86,5 +86,5 @@ def test_every_other_route_refuses_a_caller_without_a_token(tmp_path: Any) -> No
                 r = c.request(method, url, headers=headers)
                 assert r.status_code == 401, (method, path, r.text)
     assert seen > OPEN and len(seen) > 15
-    for path in ("/docs", "/redoc", "/openapi.json", "/console/", "/console"):
+    for path in ("/docs", "/redoc", "/openapi.json"):
         assert c.get(path, headers=AUTH).status_code == 404

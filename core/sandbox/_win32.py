@@ -187,6 +187,7 @@ def _bind() -> None:
         ),
         (k.AssignProcessToJobObject, wintypes.BOOL, [HANDLE, HANDLE]),
         (k.TerminateJobObject, wintypes.BOOL, [HANDLE, wintypes.UINT]),
+        (k.TerminateProcess, wintypes.BOOL, [HANDLE, wintypes.UINT]),
         (k.CreatePipe, wintypes.BOOL, [POINTER(HANDLE), POINTER(HANDLE), c_void_p, wintypes.DWORD]),
         (k.SetHandleInformation, wintypes.BOOL, [HANDLE, wintypes.DWORD, wintypes.DWORD]),
         (
@@ -514,6 +515,10 @@ def run(
         _check(kernel32.AssignProcessToJobObject(job, pi.hProcess), "AssignProcessToJobObject")
         _check(kernel32.ResumeThread(pi.hThread) != 0xFFFFFFFF, "ResumeThread")
     except BaseException:
+        if pi.hProcess:  # created but not confined or not started: it must not stay behind
+            kernel32.TerminateProcess(pi.hProcess, 1)
+            kernel32.CloseHandle(pi.hThread)
+            kernel32.CloseHandle(pi.hProcess)
         for h in (in_r, in_w, out_r, out_w, err):
             kernel32.CloseHandle(h)
         kernel32.CloseHandle(job)
