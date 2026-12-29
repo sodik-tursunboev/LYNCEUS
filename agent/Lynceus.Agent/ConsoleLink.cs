@@ -21,7 +21,7 @@ public static class ConsoleLink
     /// <summary>Ask the running core for a code and build the link; null (with the reason) when the core cannot be reached.</summary>
     public static async Task<(string? Link, string Problem)> FetchAsync(string coreUrl, string token, CancellationToken ct)
     {
-        using var http = CoreHttp.Create(new Uri(coreUrl), TimeSpan.FromSeconds(10));
+        using var http = CoreHttp.Create(new Uri(coreUrl), TimeSpan.FromSeconds(10), () => token);
         var (status, code) = await new CoreClient(http, () => token).ConsoleCodeAsync(ct).ConfigureAwait(false);
         return code is null ? (null, $"the core did not give a sign-in code ({status}); is it running?") : (Build(coreUrl, code), "");
     }

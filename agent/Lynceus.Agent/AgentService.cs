@@ -13,7 +13,7 @@ public sealed class AgentService(AgentConfig config, ILogger<AgentService> log) 
         var token = TokenStore.Resolve(dataDir);
         var folders = Folders.ToWatch(config);
         var spool = new Spool(Path.Combine(dataDir, "spool.jsonl"), config.MaxSpoolRecords, config.MaxKnownIds);
-        using var http = CoreHttp.Create(new Uri(config.CoreUrl), TimeSpan.FromSeconds(90));
+        using var http = CoreHttp.Create(new Uri(config.CoreUrl), TimeSpan.FromSeconds(90), () => token);
         var core = new CoreClient(http, () => token);
         using var pipeline = new FilePipeline(config, folders, spool, core, log);
         var toasts = TryToasts(log);

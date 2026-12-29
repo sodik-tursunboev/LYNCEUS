@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -63,7 +62,8 @@ public sealed record OverrideResult(CoreStatus Status, DateTimeOffset? ExpiresAt
 /// file to whatever listens on the core's port, that program must prove it is the core: it answers a fresh
 /// nonce with an HMAC keyed by the token (only a program that knows the token can). Any local program can
 /// bind a port the real core has left, so without this the token and everything the user browses or
-/// downloads could go to an impostor. The proof is trusted for a short time and forgotten on any failure.
+/// downloads could go to an impostor. The proof is trusted for a short time and forgotten on any failure;
+/// <see cref="CoreHttp"/> asks for it again on every new connection.
 /// </summary>
 public sealed class CoreClient(HttpClient http, Func<string?> token, bool verifyCore = true)
 {
@@ -395,7 +395,7 @@ public sealed class CoreClient(HttpClient http, Func<string?> token, bool verify
             return true;
         }
 
-        var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        var nonce = CoreHttp.NewNonce();
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "/health?nonce=" + nonce);
@@ -406,22 +406,7 @@ public sealed class CoreClient(HttpClient http, Func<string?> token, bool verify
             }
 
             var body = await ReadLimitedAsync(response.Content, ct).ConfigureAwait(false);
-            if (body is null)
-            {
-                return false;
-            }
-
-            using var document = JsonDocument.Parse(body);
-            if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("proof", out var proof)
-                || proof.ValueKind != JsonValueKind.String)
-            {
-                return false;
-            }
-
-            var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.ASCII.GetBytes(nonce));
-            var given = Convert.FromHexString(proof.GetString()!);
-            if (!CryptographicOperations.FixedTimeEquals(expected, given))
+            if (body is null || !CoreHttp.IsProof(body, secret, nonce))
             {
                 return false;
             }
@@ -429,7 +414,7 @@ public sealed class CoreClient(HttpClient http, Func<string?> token, bool verify
             Interlocked.Exchange(ref verifiedUntil, Environment.TickCount64 + ProofValidMillis);
             return true;
         }
-        catch (Exception e) when (e is HttpRequestException or IOException or JsonException or FormatException or InvalidOperationException
+        catch (Exception e) when (e is HttpRequestException or IOException or InvalidOperationException
             || (e is OperationCanceledException && !ct.IsCancellationRequested))
         {
             return false;
