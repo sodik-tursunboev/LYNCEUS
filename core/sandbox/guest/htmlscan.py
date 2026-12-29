@@ -111,6 +111,10 @@ MAX_CSS = 200_000  # characters of <style> read per HTML part
 MAX_RULES = 2_000
 
 
+_C0 = "".join(map(chr, range(0x21)))
+_BREAKS = re.compile(r"([\t\n\r])[\t\n\r]+")
+
+
 def _no_comments(css: str) -> str:
     """One pass, whatever is in it. A comment that never ends runs to the end, as in CSS."""
     out: list[str] = []
@@ -202,6 +206,17 @@ class StyleSheet:
         return [";".join(f"{k}:{v}" for k, v in props.items()) for *_, props in found]
 
 
+def fit(url: str) -> str:
+    """Cut an address at the cap. A browser drops control characters around an address and line
+    breaks inside it, so thousands of them would push the real address behind the cut: of each run
+    one stays, which is enough for the host to see that something was hidden there."""
+    if len(url) > MAX_LINK_URL:
+        body = url.strip(_C0)
+        at = url.find(body)
+        url = url[:at][:1] + _BREAKS.sub(r"\1", body) + url[at + len(body) :][:1]
+    return url[:MAX_LINK_URL]
+
+
 class _Enough(Exception):  # noqa: N818  (not an error: a limit was reached)
     """Stop reading this page."""
 
@@ -224,10 +239,9 @@ class Budget:
         self.excerpt_len = 0
 
     def add_link(self, part: str, kind: str, url: str, flags: list[str]) -> dict[str, Any] | None:
-        url = url.strip()
+        url = fit(url.strip())
         if not url:
             return None
-        url = url[:MAX_LINK_URL]
         # counted as it leaves the sandbox: one control character takes six bytes there, and a reply
         # over the output cap is lost whole
         size = len(json.dumps(url, ensure_ascii=False).encode("utf-8", "replace"))
@@ -359,7 +373,7 @@ class Scanner(HTMLParser):
             if m:
                 self._add("meta_refresh", m.group(1), [])
         elif tag == "base" and a.get("href") and self.b.base is None:
-            self.b.base = a["href"].strip()[:MAX_LINK_URL]
+            self.b.base = fit(a["href"].strip())
         elif tag == "input" and a.get("type", "").lower() == "password":
             self.b.stats["password_inputs"] += 1
         elif tag == "img":
