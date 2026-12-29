@@ -97,28 +97,24 @@ public sealed class PipeServer(string pipeName, string secret, RequestHandler ha
                     return;
                 }
 
-                var bad = 0;
-                while (!ct.IsCancellationRequested)
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var client = new Client(stream, new SemaphoreSlim(1), new SemaphoreSlim(Protocol.MaxParallel), stop);
+                var underWay = new List<Task>();
+                try
                 {
-                    var frame = await FrameIO.ReadAsync(stream, ct).ConfigureAwait(false);
-                    if (frame is null)
-                    {
-                        return; // the host went away
-                    }
-
-                    if (!Protocol.TryParse(frame, out var request, out var error) || request!.Type == RequestType.Hello)
-                    {
-                        await FrameIO.WriteAsync(stream, Protocol.Error(null, request is null ? error : Protocol.UnknownType), ct).ConfigureAwait(false);
-                        if (++bad >= 10)
-                        {
-                            return;
-                        }
-
-                        continue;
-                    }
-
-                    await FrameIO.WriteAsync(stream, await handler.HandleAsync(request, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+                    await ReadRequestsAsync(client, underWay).ConfigureAwait(false);
                 }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    // an answer could not be given: what went wrong with it is raised below
+                }
+                catch
+                {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                    throw;
+                }
+
+                await Task.WhenAll(underWay).ConfigureAwait(false);
             }
         }
         catch (Exception e) when (e is FrameException or IOException or OperationCanceledException or ObjectDisposedException)
@@ -132,6 +128,63 @@ public sealed class PipeServer(string pipeName, string secret, RequestHandler ha
         finally
         {
             Interlocked.Decrement(ref clients);
+        }
+    }
+
+    /// <summary>One connected native host: <c>Writing</c> is held while an answer goes out, <c>Free</c> counts the requests that may still start.</summary>
+    private sealed record Client(Stream Stream, SemaphoreSlim Writing, SemaphoreSlim Free, CancellationTokenSource Stop);
+
+    /// <summary>Requests are answered side by side, up to a limit: one slow check must not hold up the other tabs.</summary>
+    private async Task ReadRequestsAsync(Client client, List<Task> underWay)
+    {
+        var ct = client.Stop.Token;
+        var bad = 0;
+        while (await FrameIO.ReadAsync(client.Stream, ct).ConfigureAwait(false) is { } frame) // null: the host went away
+        {
+            if (!Protocol.TryParse(frame, out var request, out var error) || request!.Type == RequestType.Hello)
+            {
+                await WriteAsync(client, Protocol.Error(null, request is null ? error : Protocol.UnknownType)).ConfigureAwait(false);
+                if (++bad >= 10)
+                {
+                    return;
+                }
+
+                continue;
+            }
+
+            await client.Free.WaitAsync(ct).ConfigureAwait(false);
+            underWay.RemoveAll(t => t.IsCompletedSuccessfully);
+            underWay.Add(AnswerAsync(client, request));
+        }
+    }
+
+    private async Task AnswerAsync(Client client, Request request)
+    {
+        try
+        {
+            await WriteAsync(client, await handler.HandleAsync(request, client.Stop.Token).ConfigureAwait(false)).ConfigureAwait(false);
+        }
+        catch
+        {
+            await client.Stop.CancelAsync().ConfigureAwait(false); // the client is gone or the agent failed it: end the connection
+            throw;
+        }
+        finally
+        {
+            client.Free.Release();
+        }
+    }
+
+    private static async Task WriteAsync(Client client, byte[] reply)
+    {
+        await client.Writing.WaitAsync(client.Stop.Token).ConfigureAwait(false);
+        try
+        {
+            await FrameIO.WriteAsync(client.Stream, reply, client.Stop.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            client.Writing.Release();
         }
     }
 

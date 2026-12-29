@@ -24,6 +24,9 @@ public static partial class Protocol
     public const int Version = 1;
     public const int MaxUrlChars = 8192;
 
+    /// <summary>How many requests of one browser are worked on at once, so that one slow check does not hold up the other tabs.</summary>
+    public const int MaxParallel = 8;
+
     public const string UnknownType = "unknown_type";
     public const string Malformed = "malformed";
     public const string AgentUnavailable = "agent_unavailable";
@@ -125,6 +128,21 @@ public static partial class Protocol
         catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException)
         {
             return false;
+        }
+    }
+
+    /// <summary>The id of the request a reply belongs to, or null if it names none.</summary>
+    public static string? ReplyId(ReadOnlySpan<byte> json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json.ToArray(), new JsonDocumentOptions { MaxDepth = 4 });
+            var root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object && root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null;
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException)
+        {
+            return null;
         }
     }
 
