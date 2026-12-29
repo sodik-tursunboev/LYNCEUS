@@ -20,8 +20,8 @@ VALUE = "zzz999abc"  # pragma: allowlist secret
     "line",
     [
         f"{{'api_key': '{VALUE}'}}",
-        f"{{'password': 'two words {VALUE}'}}",
-        f'{{"password": "two words {VALUE}"}}',
+        f"{{'password': 'two words {VALUE}'}}",  # pragma: allowlist secret
+        f'{{"password": "two words {VALUE}"}}',  # pragma: allowlist secret
         f'{{"token": "a\\"b {VALUE}"}}',
         f"password='{VALUE}'",
         f"password = {VALUE}",
