@@ -53,10 +53,12 @@ export function fakeBrowser(): FakeBrowser {
     getURL: (path) => `chrome-extension://testid/${path}`,
     updateTab: async (tabId, url) => void b.tabs.push({ tabId, url }),
     setBadge: (text, _color, title) => void b.badges.push({ text, title }),
+    sessionRuleIds: async () => b.rules.map((r) => r.id),
     updateSessionRules: async (change) => {
       if (b.failRules) throw new Error("no host access");
-      b.removed.push(...(change.removeRuleIds ?? []));
+      b.removed.push(...(change.removeRuleIds ?? []).filter((id) => b.rules.some((r) => r.id === id))); // an id with no rule is ignored, as the browser does
       b.rules = b.rules.filter((r) => !(change.removeRuleIds ?? []).includes(r.id));
+      if ((change.addRules ?? []).some((a) => b.rules.some((r) => r.id === a.id))) throw new Error("does not have a unique ID"); // as the browser does
       b.rules.push(...(change.addRules ?? []));
     },
   };

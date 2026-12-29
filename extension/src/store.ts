@@ -147,7 +147,7 @@ export class RuleBook {
       const have = t[key];
       if (have !== undefined) return { id: have, existing: true, evicted: [] };
       const evicted: number[] = [];
-      const keys = Object.keys(t);
+      const keys = Object.keys(t).sort((a, b) => (t[a] ?? 0) - (t[b] ?? 0)); // oldest first: the browser's storage does not keep the order they were added in
       while (keys.length >= limit) {
         const oldest = keys.shift();
         if (oldest === undefined) break;
@@ -158,6 +158,17 @@ export class RuleBook {
       t[key] = id;
       return { id, existing: false, evicted };
     });
+  }
+
+  /** Is there a rule for this key? Only a page this extension judged bad has one. */
+  async has(key: string): Promise<boolean> {
+    return typeof (await this.table.read())[key] === "number";
+  }
+
+  /** The ids among these that belong to no key. */
+  async strangers(ids: number[]): Promise<number[]> {
+    const mine = new Set(Object.values(await this.table.read()));
+    return ids.filter((id) => !mine.has(id));
   }
 
   release(key: string): Promise<number | null> {

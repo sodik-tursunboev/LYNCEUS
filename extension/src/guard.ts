@@ -9,6 +9,7 @@ export interface Browser {
   getURL(path: string): string;
   updateTab(tabId: number, url: string): Promise<unknown>;
   setBadge(text: string, color: string, title: string): void;
+  sessionRuleIds(): Promise<number[]>;
   updateSessionRules(change: { addRules?: chrome.declarativeNetRequest.Rule[]; removeRuleIds?: number[] }): Promise<void>;
 }
 
@@ -39,6 +40,7 @@ const inTime: Later = (run, ms) => void setTimeout(() => void run(), ms);
  */
 export class Guard {
   private readonly tabs = new Map<number, Tab>();
+  private readonly tidied: Promise<void>;
   private coreDown = false; // the last check failed because the agent could not reach its analysis engine
   private readonly reasking = new Set<string>(); // "tab address" pairs whose one re-ask is waiting
 
@@ -50,7 +52,19 @@ export class Guard {
     private readonly browser: Browser,
     private readonly now: () => number = Date.now,
     private readonly later: Later = inTime,
-  ) {}
+  ) {
+    this.tidied = this.dropStrayRules().catch(() => undefined);
+  }
+
+  /**
+   * When the extension is switched off and on, the browser keeps its redirect rules but not its
+   * storage: rules nobody knows about would block their pages with no way to continue, and hold the
+   * ids that new rules need. They go before the first rule is made; their pages are judged again.
+   */
+  private async dropStrayRules(): Promise<void> {
+    const stray = await this.rules.strangers(await this.browser.sessionRuleIds());
+    if (stray.length > 0) await this.browser.updateSessionRules({ removeRuleIds: stray });
+  }
 
   /** The warning page for a URL, with the verdict carried by key and state only. */
   warningUrl(url: string, key: string, state: State): string {
@@ -112,6 +126,7 @@ export class Guard {
     const entry = await this.remember(url, key, reply);
     if (reply.deeperAfterS !== undefined) this.askAgainLater(tabId, url, key, entry.state, reply.deeperAfterS);
     if (isBad(entry.state)) await this.warn(tabId, url, key, entry.state);
+    else await this.removeRule(key); // judged bad before, not any more
   }
 
   /** The verdict goes under the key of the whole URL. BENIGN about only the start of a URL is not kept: the rest was not read. */
@@ -221,11 +236,11 @@ export class Guard {
     const plain = url.split("#")[0] ?? url;
     if (/[*^|]/.test(plain) || plain.length > MAX_SHOWN) return; // not expressible as an exact URL filter: the tab redirect still applies
     try {
+      await this.tidied;
       const slot = await this.rules.take(key, MAX_RULES);
-      if (slot.existing) return;
       const target = new URL(this.warningUrl(url, key, state));
       await this.browser.updateSessionRules({
-        removeRuleIds: slot.evicted,
+        removeRuleIds: [...slot.evicted, slot.id], // a rule already there is written anew: it may name an older state
         addRules: [
           {
             id: slot.id,

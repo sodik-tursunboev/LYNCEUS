@@ -24,6 +24,7 @@ guard = new Guard(
       void chrome.action.setBadgeBackgroundColor({ color });
       void chrome.action.setTitle({ title });
     },
+    sessionRuleIds: async () => (await chrome.declarativeNetRequest.getSessionRules()).map((r) => r.id),
     updateSessionRules: (change) => chrome.declarativeNetRequest.updateSessionRules(change),
   },
 );

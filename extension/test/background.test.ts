@@ -15,7 +15,7 @@ function installChrome() {
     webNavigation: { onBeforeNavigate: event("onBeforeNavigate"), onCommitted: event("onCommitted"), onErrorOccurred: event("onErrorOccurred") },
     tabs: { update: vi.fn(async () => undefined), onRemoved: event("onRemoved") },
     action: { setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn(), setTitle: vi.fn() },
-    declarativeNetRequest: { updateSessionRules: vi.fn(async () => undefined) },
+    declarativeNetRequest: { getSessionRules: vi.fn(async () => []), updateSessionRules: vi.fn(async () => undefined) },
   };
   vi.stubGlobal("chrome", chromeFake);
   return { chromeFake, listeners, port: port as FakePort };
