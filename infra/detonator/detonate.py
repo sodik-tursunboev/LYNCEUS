@@ -31,10 +31,6 @@ WATCHDOG_SECONDS = 26
 SECOND_LOOK_MS = 5_000
 SECOND_LOOK_BEFORE_S = 12
 NEARLY_EMPTY_CHARS = 200
-GROWN = (
-    "() => { const t = ((document.body && document.body.innerText) || '').trim();"
-    " return t.length > 200 || document.querySelector('input, textarea, select, form') !== null; }"
-)
 MAX_CHAIN = 20
 MAX_HOSTS = 100
 MAX_REFS = 100
@@ -43,40 +39,57 @@ MAX_SCRIPT_BYTES = 300_000
 MAX_SCREENSHOT = 300_000
 VIEWPORT = {"width": 1280, "height": 800}
 
-# Read from the page; every value is cut to a fixed size in the browser before it comes back.
-COLLECT = r"""() => {
+# Everything below is read in a world of our own (see read_frame): the page's scripts share the
+# document with us but not our built-ins. The document can still answer for itself: a field named
+# "elements" or an image named "forms" takes the place of the property of that name, so properties are
+# read through the prototypes. Every value is cut to a fixed size in the browser before it comes back.
+_HELPERS = r"""
+  const own = (type, name) => {
+    const get = Object.getOwnPropertyDescriptor(type.prototype, name).get;
+    return (e) => get.call(e);
+  };
+  const body = own(Document, "body")(document), here = own(Document, "URL")(document);
+  const base = own(Node, "baseURI")(document), elements = own(HTMLFormElement, "elements");
+  const all = (css) => [...Document.prototype.querySelectorAll.call(document, css)];
+  const attr = (e, name) => Element.prototype.getAttribute.call(e, name);
+  const text = (e) => (e instanceof HTMLElement ? own(HTMLElement, "innerText")(e) : "");
   const cap = (s, n) => String(s || "").slice(0, n);
-  const abs = (u) => { try { return new URL(u, document.baseURI).href; } catch (e) { return ""; } };
+  const abs = (u) => { try { return new URL(u, base).href; } catch (e) { return ""; } };
   const field = (e) => ({
     type: cap((e.type || e.tagName || "").toLowerCase(), 20),
-    hint: cap([e.name, e.id, e.placeholder, e.autocomplete, e.getAttribute && e.getAttribute("aria-label")]
+    hint: cap([e.name, e.id, e.placeholder, e.autocomplete, attr(e, "aria-label")]
       .filter(Boolean).join(" ").toLowerCase(), 120),
   });
-  const forms = [...document.forms].slice(0, 20).map((f) => ({
-    action: cap(abs(f.getAttribute("action") || document.URL), 2048),
-    method: cap((f.getAttribute("method") || "get").toLowerCase(), 10),
-    fields: [...f.elements].slice(0, 50).filter((e) => e.tagName === "INPUT" || e.tagName === "SELECT"
+  const forms = (n) => all("form").slice(0, n).map((f) => ({
+    action: cap(abs(attr(f, "action") || here), 2048),
+    method: cap((attr(f, "method") || "get").toLowerCase(), 10),
+    fields: [...elements(f)].slice(0, 50).filter((e) => e.tagName === "INPUT" || e.tagName === "SELECT"
       || e.tagName === "TEXTAREA").map(field),
   }));
-  const loose = [...document.querySelectorAll("input")].filter((i) => !i.form).slice(0, 50).map(field);
-  const logos = [...document.querySelectorAll("img, [role=img], svg")].slice(0, 80).map((i) => cap([
-    i.getAttribute("alt"), i.getAttribute("aria-label"), i.getAttribute("title"),
-    i.tagName === "IMG" ? (i.getAttribute("src") || "").split(/[?#]/)[0].split("/").pop() : "",
+"""
+GROWN = f"""() => {{ {_HELPERS}
+  return text(body).trim().length > 200 || all("input, textarea, select, form").length > 0;
+}}"""
+COLLECT = f"() => {{ {_HELPERS}" + r"""
+  const loose = all("input").filter((i) => !i.form).slice(0, 50).map(field);
+  const logos = all("img, [role=img], svg").slice(0, 80).map((i) => cap([
+    attr(i, "alt"), attr(i, "aria-label"), attr(i, "title"),
+    i.tagName === "IMG" ? (attr(i, "src") || "").split(/[?#]/)[0].split("/").pop() : "",
     i.tagName.toLowerCase() === "svg" && i.querySelector("title") ? i.querySelector("title").textContent : "",
   ].filter(Boolean).join(" "), 200)).filter(Boolean);
-  const icon = document.querySelector('link[rel~="icon"]');
+  const icon = all('link[rel~="icon"]')[0];
   return {
-    title: cap(document.title, 300),
-    headings: [...document.querySelectorAll("h1, h2")].slice(0, 10).map((h) => cap(h.innerText, 200)),
+    title: cap(own(Document, "title")(document), 300),
+    headings: all("h1, h2").slice(0, 10).map((h) => cap(text(h), 200)),
     logos,
-    text: cap(document.body ? document.body.innerText : "", 20000),
-    forms,
+    text: cap(text(body), 20000),
+    forms: forms(20),
     loose,
-    frames: [...document.querySelectorAll("iframe, frame")].slice(0, 30).map((f) => cap(abs(f.src), 2048)),
-    inline: [...document.scripts].filter((s) => !s.src).map((s) => s.textContent || "").join("\n").slice(0, 400000),
-    html_events: cap([...document.querySelectorAll("[oncontextmenu],[onkeydown],[onselectstart],[ondragstart]")]
-      .slice(0, 20).map((e) => [e.getAttribute("oncontextmenu"), e.getAttribute("onkeydown"),
-      e.getAttribute("onselectstart")].join(" ")).join(" "), 4000),
+    frames: all("iframe, frame").slice(0, 30).map((f) => cap(abs(f.src), 2048)),
+    inline: all("script").filter((s) => !s.src).map((s) => s.textContent || "").join("\n").slice(0, 400000),
+    html_events: cap(all("[oncontextmenu],[onkeydown],[onselectstart],[ondragstart]")
+      .slice(0, 20).map((e) => [attr(e, "oncontextmenu"), attr(e, "onkeydown"),
+      attr(e, "onselectstart")].join(" ")).join(" "), 4000),
     favicon: icon ? cap(abs(icon.href), 2048) : "",
   };
 }"""
@@ -185,21 +198,50 @@ _GATE_TITLES = (
 )
 
 # Forms inside frames (H1 C5), read in each frame's own document, the same way as the page's.
-FRAME_FORMS = r"""() => {
-  const cap = (s, n) => String(s || "").slice(0, n);
-  const abs = (u) => { try { return new URL(u, document.baseURI).href; } catch (e) { return ""; } };
-  const field = (e) => ({
-    type: cap((e.type || e.tagName || "").toLowerCase(), 20),
-    hint: cap([e.name, e.id, e.placeholder, e.autocomplete, e.getAttribute && e.getAttribute("aria-label")]
-      .filter(Boolean).join(" ").toLowerCase(), 120),
-  });
-  return [...document.forms].slice(0, 5).map((f) => ({
-    action: cap(abs(f.getAttribute("action") || document.URL), 2048),
-    method: cap((f.getAttribute("method") || "get").toLowerCase(), 10),
-    fields: [...f.elements].slice(0, 50).filter((e) => e.tagName === "INPUT" || e.tagName === "SELECT"
-      || e.tagName === "TEXTAREA").map(field),
-  }));
-}"""
+FRAME_FORMS = f"() => {{ {_HELPERS} return forms(5); }}"
+
+
+def read_frame(session: Any, frame_id: str, script: str) -> Any:
+    """Run a reader in a fresh isolated world of one frame. In the page's own world a page could
+    replace Array.prototype.map or String and have us read an empty or a harmless page."""
+    world = session.send(
+        "Page.createIsolatedWorld", {"frameId": frame_id, "worldName": "reader"}
+    )["executionContextId"]
+    done = session.send(
+        "Runtime.evaluate",
+        {"expression": f"({script})()", "contextId": world, "returnByValue": True},
+    )
+    if "exceptionDetails" in done:
+        raise PlaywrightError("the page could not be read")
+    return done["result"].get("value")
+
+
+def frame_ids(session: Any) -> list[str]:
+    """The session's own frame, then the frames inside it (a frame from another site may run in a
+    process, and so a session, of its own)."""
+    out: list[str] = []
+    todo = [session.send("Page.getFrameTree")["frameTree"]]
+    while todo:
+        node = todo.pop(0)
+        out.append(node["frame"]["id"])
+        todo += node.get("childFrames", [])
+    return out
+
+
+def framed_documents(context: Any, page: Any, session: Any) -> list[tuple[Any, str]]:
+    """Every frame inside the page, from any site, with the session it can be read through."""
+    found: list[tuple[Any, str]] = []
+    try:
+        found += [(session, i) for i in frame_ids(session)[1:]]
+    except PlaywrightError:
+        pass  # the page went away
+    for frame in page.frames[1:11]:
+        try:
+            held = context.new_cdp_session(frame)
+            found += [(held, i) for i in frame_ids(held)]
+        except PlaywrightError:
+            continue  # it shares the page's process: already listed above
+    return found
 
 
 def showed_nothing(r: dict[str, Any]) -> bool:
@@ -345,14 +387,22 @@ def _visit(
     result["http_status"] = main.status if main is not None else None
     result["final_url"] = page.url[:2048]
     if result["status"] != "dead" or page.url.startswith(("http://", "https://")):
+        seen = again = None
         try:
-            seen = page.evaluate(COLLECT)
+            session = context.new_cdp_session(page)
+            seen = read_frame(session, frame_ids(session)[0], COLLECT)
         except PlaywrightError:
-            seen = None
+            if result["status"] == "ok":  # say so: this is not a page with nothing on it
+                result.update(status="partial", error="unreadable")
         if seen and nearly_empty(seen) and time.monotonic() - visit_started < SECOND_LOOK_BEFORE_S:
             try:  # DA1: the page may still be drawing itself; look once more, a little later
-                page.wait_for_function(GROWN, timeout=SECOND_LOOK_MS)
-                again = page.evaluate(COLLECT)
+                until = time.monotonic() + SECOND_LOOK_MS / 1000
+                while time.monotonic() < until:
+                    main_frame = frame_ids(session)[0]
+                    if read_frame(session, main_frame, GROWN):
+                        again = read_frame(session, main_frame, COLLECT)
+                        break
+                    page.wait_for_timeout(200)
             except PlaywrightError:
                 again = None
             if again and not nearly_empty(again):
@@ -361,11 +411,11 @@ def _visit(
         if seen:
             inline = seen.pop("inline", "")
             html_events = seen.pop("html_events", "")
-            for frame in page.frames[1:11]:  # forms inside frames, from any site (H1 C5)
+            for held, frame_id in framed_documents(context, page, session)[:10]:
                 if len(seen["forms"]) >= 20:
                     break
                 try:
-                    framed = frame.evaluate(FRAME_FORMS)
+                    framed = read_frame(held, frame_id, FRAME_FORMS) or []
                 except PlaywrightError:
                     continue  # a frame that went away or never loaded
                 for f in framed[: 20 - len(seen["forms"])]:
@@ -410,7 +460,7 @@ def main() -> int:
     timer.daemon = True
     timer.start()
     try:
-        request = json.loads(sys.stdin.read(10_000))
+        request = json.loads(sys.stdin.read(40_000))
         url = str(request["url"])[:8192]
         proxy = str(request["proxy"])[:200] if request.get("proxy") else None
         if not url.lower().startswith(("http://", "https://")):
