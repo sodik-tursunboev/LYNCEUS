@@ -202,6 +202,8 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[], everyMs = 0)
   const [tick, setTick] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
+  // another event, another filter: what was loaded for the old one must not stand under the new one
+  useEffect(() => { setData(null); setError(null); }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let live = true;
     const run = () =>

@@ -44,7 +44,10 @@ const LINK_FLAG: Record<string, string> = {
 const STATUS_TONE = (s: string): "ok" | "warn" | "info" => (s === "ok" ? "ok" : s === "skipped" || s === "unsupported" ? "info" : "warn");
 
 interface Done { id: number; what: string; result: Analysis; at: number }
-type Phase = { name: "idle" } | { name: "working"; what: string; step: string } | { name: "error"; message: string };
+type Phase = { name: "idle" } | { name: "working"; what: string; step: string } | { name: "error"; what: string; message: string };
+
+/** A result is shown only while nothing newer is running or has failed: a verdict next to an error reads as the answer to it. */
+export const showsResult = (phase: { name: string }): boolean => phase.name === "idle";
 
 export function AnalyzePage({ api }: { api: Api }) {
   const [mode, setMode] = useState<Mode>("url");
@@ -64,20 +67,20 @@ export function AnalyzePage({ api }: { api: Api }) {
     setHistory((h) => [done, ...h].slice(0, 8));
     setPhase({ name: "idle" });
   };
-  const fail = (e: unknown) => setPhase({ name: "error", message: e instanceof ApiError ? e.message : "That could not be analysed." });
+  const fail = (what: string) => (e: unknown) => setPhase({ name: "error", what, message: e instanceof ApiError ? e.message : "That could not be analysed." });
   const busy = phase.name === "working";
 
   const runUrl = (url: string) => {
     setPhase({ name: "working", what: url, step: "Checking the link against the rules…" });
-    api.analyzeUrl(url).then((r) => finish(url, r), fail);
+    api.analyzeUrl(url).then((r) => finish(url, r), fail(url));
   };
   const runDetonate = (url: string) => {
     setPhase({ name: "working", what: url, step: "Opening the page in the sandboxed browser (up to 30 seconds)…" });
-    api.detonateUrl(url).then((r) => finish(url, r), fail);
+    api.detonateUrl(url).then((r) => finish(url, r), fail(url));
   };
   const runEmail = async (name: string, bytes: ArrayBuffer) => {
     setPhase({ name: "working", what: name, step: "Opening the message in the sandbox…" });
-    try { finish(name, await api.analyzeEmail(bytes)); } catch (e) { fail(e); }
+    try { finish(name, await api.analyzeEmail(bytes)); } catch (e) { fail(name)(e); }
   };
   const runFile = async (name: string, bytes: ArrayBuffer) => {
     setPhase({ name: "working", what: name, step: "Fingerprinting the file…" });
@@ -85,7 +88,7 @@ export function AnalyzePage({ api }: { api: Api }) {
       const sha = await sha256Hex(bytes);
       setPhase({ name: "working", what: name, step: "Opening it in the sandbox…" });
       finish(name, await api.analyzeFile(name, sha, bytes));
-    } catch (e) { fail(e); }
+    } catch (e) { fail(name)(e); }
   };
 
   return (
@@ -112,11 +115,11 @@ export function AnalyzePage({ api }: { api: Api }) {
         <PrivacyNote intel={intel} />
       </Panel>
 
-      {history.length > 1 ? (
+      {history.length > (phase.name === "error" ? 0 : 1) ? (
         <div className="history" aria-label="Analyses in this session">
           <span className="muted"><Icon name="ClockCounterClockwise" size={14} /> This session</span>
           {history.map((h) => (
-            <button key={h.id} type="button" className={`history-item${shown?.id === h.id ? " on" : ""}`} onClick={() => setShown(h)} title={h.what}>
+            <button key={h.id} type="button" className={`history-item${shown?.id === h.id && showsResult(phase) ? " on" : ""}`} onClick={() => { setShown(h); setPhase((p) => (p.name === "error" ? { name: "idle" } : p)); }} title={h.what}>
               <Icon name={kindIcon(h.result.type)} size={13} />
               <span className="history-what">{shortWhat(h.what)}</span>
               <Badge value={h.result.verdict.state} size="sm" />
@@ -129,8 +132,8 @@ export function AnalyzePage({ api }: { api: Api }) {
         {phase.name === "working" ? (
           <Panel className="working"><Spinner label={phase.step} /><Skeleton lines={4} /></Panel>
         ) : null}
-        {phase.name === "error" ? <ErrorLine error={phase.message} /> : null}
-        {phase.name !== "working" && shown ? <Result done={shown} headingRef={heading} onDetonate={runDetonate} /> : null}
+        {phase.name === "error" ? <ErrorLine error={`${shortWhat(phase.what)}: no verdict. ${phase.message}`} /> : null}
+        {showsResult(phase) && shown ? <Result done={shown} headingRef={heading} onDetonate={runDetonate} /> : null}
         {phase.name === "idle" && !shown ? (
           <Empty icon="Binoculars" title="Nothing analysed yet">
             Paste a link above, or drop a message or file. Everything stays on this computer.
