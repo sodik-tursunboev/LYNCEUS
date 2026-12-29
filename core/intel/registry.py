@@ -12,7 +12,7 @@ from core.config import Settings
 from core.intel.base import Provider
 from core.intel.feeds import FEEDS, FeedStore, ListFeed
 from core.intel.filerep import FileReputation
-from core.intel.http import make_client
+from core.intel.http import Client, PerRequestClient, make_client
 from core.intel.orchestrator import Intel
 from core.intel.rdap import Rdap
 from core.intel.urlscan import UrlScan
@@ -22,22 +22,27 @@ log = logging.getLogger(__name__)
 Builder = Callable[[Settings], Provider]
 
 
-def _rdap(_settings: Settings) -> Provider:
-    return Rdap(make_client())
+def _client(settings: Settings) -> Client:
+    """Links from messages are looked up in worker threads, so their providers cannot share one."""
+    return PerRequestClient() if settings.intel_email_links else make_client()
+
+
+def _rdap(settings: Settings) -> Provider:
+    return Rdap(_client(settings))
 
 
 def _virustotal(settings: Settings) -> Provider:
     key = settings.virustotal_api_key
     if key is None or not key.get_secret_value():
         raise ValueError("virustotal is enabled but LYNCEUS_VIRUSTOTAL_API_KEY is not set")
-    return VirusTotal(make_client(), key.get_secret_value())
+    return VirusTotal(_client(settings), key.get_secret_value())
 
 
 def _urlscan(settings: Settings) -> Provider:
     key = settings.urlscan_api_key
     if key is None or not key.get_secret_value():
         raise ValueError("urlscan is enabled but LYNCEUS_URLSCAN_API_KEY is not set")
-    return UrlScan(make_client(), key.get_secret_value())
+    return UrlScan(_client(settings), key.get_secret_value())
 
 
 # Providers that ask an outside service. Each sends one public registered domain, nothing else.

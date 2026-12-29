@@ -22,6 +22,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from core.detonate.models import PageReport
+from core.urls.parse import MAX_URL_LEN
 
 log = logging.getLogger(__name__)
 IMAGE = "lynceus-detonator:1.2.0"
@@ -75,12 +76,22 @@ def _check() -> None:
     if _docker("image", "inspect", IMAGE).returncode != 0:
         raise Unavailable("image_missing")  # python tasks.py detonator
     for net, internal in ((INNER, True), (OUTER, False)):
-        if _docker("network", "inspect", net).returncode != 0:
+        have = _docker("network", "inspect", "-f", "{{.Internal}}", net)
+        if have.returncode != 0:
             made = _docker("network", "create", *(["--internal"] if internal else []), net)
             if made.returncode != 0:
                 raise Unavailable("network")
-    running = _docker("container", "inspect", "-f", "{{.State.Running}}", EGRESS)
-    if running.stdout.strip() == "true":
+        elif internal and have.stdout.strip() != "true":
+            raise Unavailable("network_not_internal")  # made by something else: it has a way out
+    # the proxy must run, from this version's image (a newer one may refuse more), and be on the
+    # inner network: without that every page would look gone
+    proxy = _docker(
+        "container", "inspect", "-f",
+        "{{.State.Running}} {{.Config.Image}}"
+        "{{range $name, $net := .NetworkSettings.Networks}} {{$name}}{{end}}",
+        EGRESS,
+    ).stdout.split()  # fmt: skip
+    if proxy[:2] == ["true", IMAGE] and INNER in proxy[2:]:
         return
     _docker("rm", "-f", EGRESS)
     started = _docker(
@@ -127,16 +138,23 @@ def _run(name: str, request: bytes) -> PageReport:
     t = threading.Thread(target=pump, daemon=True)
     t.start()
     t.join(WALL_SECONDS)
-    if t.is_alive() or len(out) > MAX_OUTPUT:
-        _docker("kill", name, timeout=15)
-        proc.kill()
-        return PageReport(status="error", error="timeout" if t.is_alive() else "output_limit")
+    late = t.is_alive()
+    if late or len(out) > MAX_OUTPUT:
+        try:
+            _docker("rm", "-f", name, timeout=15)
+        finally:
+            proc.kill()
+        return PageReport(status="error", error="timeout" if late else "output_limit")
     try:
         proc.wait(10)
     except subprocess.TimeoutExpired:
         proc.kill()
     try:
         report = PageReport.model_validate_json(bytes(out))
+        if report.error == "err_proxy_connection_failed":  # our own proxy: says nothing of the page
+            with _ready:
+                _checked_at.clear()
+            return PageReport(status="error", error="egress")
         # the visit time is the core's clock, whatever the reply says (DA1: certificate age)
         return report.model_copy(update={"visited_at": int(time.time())})
     except ValidationError:
@@ -152,6 +170,7 @@ def detonate(url: str) -> PageReport:
         raise Unavailable("busy")
     try:
         name = f"lynceus-dn-{uuid.uuid4().hex[:12]}"
-        return _run(name, json.dumps({"url": url, "proxy": PROXY}).encode())
+        # cut where the container cuts it: a longer request would not be read whole
+        return _run(name, json.dumps({"url": url[:MAX_URL_LEN], "proxy": PROXY}).encode())
     finally:
         _slots.release()

@@ -22,6 +22,8 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from uuid import uuid4
 
 from core.contracts import VerdictState
 from core.detection.engine import UrlAnalysis, _allowlisted, analyze_url
@@ -52,6 +54,25 @@ def worth_opening(analysis: UrlAnalysis) -> bool:
     return state is VerdictState.SUSPICIOUS or (
         state is VerdictState.UNKNOWN and bool(analysis.verdict.signals)
     )
+
+
+def _own_event(a: UrlAnalysis) -> UrlAnalysis:
+    """The same findings under identifiers of their own. The opened page's verdict grows out of the
+    address's first one, which is already stored, and it is given back on every later check: storage
+    refuses a second event with the same identifiers."""
+    ids = {e.id: uuid4() for e in a.evidence}
+    signals = [
+        s.model_copy(update={"evidence_ids": [ids.get(i, i) for i in s.evidence_ids]})
+        for s in a.verdict.signals
+    ]
+    verdict = a.verdict.model_copy(
+        update={
+            "id": uuid4(), "artifact_id": uuid4(), "created_at": datetime.now(UTC),
+            "signals": signals, "evidence_ids": [ids.get(i, i) for i in a.verdict.evidence_ids],
+        }
+    )  # fmt: skip
+    evidence = tuple(e.model_copy(update={"id": ids[e.id]}) for e in a.evidence)
+    return a.model_copy(update={"verdict": verdict, "evidence": evidence})
 
 
 class AutoOpener:
@@ -111,7 +132,9 @@ class AutoOpener:
         if found is None:
             return None
         deeper = found[1]
-        return deeper if _GRAVITY[deeper.verdict.state] > _GRAVITY[analysis.verdict.state] else None
+        if _GRAVITY[deeper.verdict.state] <= _GRAVITY[analysis.verdict.state]:
+            return None
+        return _own_event(deeper)
 
     def eta(self, analysis: UrlAnalysis) -> int | None:
         """Seconds until the page being opened for this address should be judged, or None when no
@@ -140,7 +163,7 @@ class AutoOpener:
             deeper, status = self._open(raw, analysis)
             with self._lock:
                 self._deeper[key] = (self._clock(), deeper)
-            self._record(deeper, source, status)
+            self._record(_own_event(deeper), source, status)
         except Exception:  # one failed page must not stop the next; no address in the log
             log.exception("an automatic page check failed")
         finally:

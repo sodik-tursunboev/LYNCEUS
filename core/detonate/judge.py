@@ -11,6 +11,7 @@ from typing import Any
 from core.contracts import Evidence, Signal
 from core.detection.engine import UrlAnalysis, _allowlisted, analyze_url, rescore
 from core.detonate.models import PageReport
+from core.risk.correlate import listing_floor
 from rules.intel.data import merged_scoring
 from rules.page import evaluate, ruleset_version, scoring
 
@@ -92,6 +93,8 @@ def judge(
         signals, evidence = page_signals(start, report)
         signals, evidence = [*signals, *extra[0]], [*evidence, *extra[1]]
         how = " (it did not finish loading)" if report.status == "partial" else ""
+        if report.error == "unreadable":
+            how = " but its content could not be read"
         if report.http_status is not None and report.http_status >= 400:
             how = f" (it answered HTTP {report.http_status})"
         by = " automatically, because its address looked risky" if auto else ""
@@ -104,6 +107,7 @@ def judge(
         cfg=merged(),
         note=note,
         version_suffix=f"page.{ruleset_version()}",
+        confidence_floor=listing_floor(start.verdict.signals),
         engine_suffix="page",
         not_safe=NOT_SAFE,
     )

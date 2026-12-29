@@ -45,6 +45,8 @@ def load_page_report(path: Path) -> PageReport:
 
 
 def _file(target: str) -> Path | None:
+    if target.lstrip().startswith("//"):
+        return None  # an address without its scheme; Windows would sign in to that host to look
     try:
         path = Path(target)
         return path if path.is_file() else None

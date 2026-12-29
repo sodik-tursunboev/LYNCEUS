@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.urls import psl
 
-MAX_URL_LEN = 8192  # characters; longer input is UNKNOWN(url_too_long), not an error
+MAX_URL_LEN = 8192  # characters; of a longer input only the start is judged (parse_start)
 
 _NEEDS_HOST = frozenset({"http", "https", "ftp", "ws", "wss"})
 _KNOWN_NO_SLASHES = frozenset(  # schemes that are valid without "//"
@@ -305,3 +305,18 @@ def parse_url(raw: str, *, defanged: bool = True) -> ParsedUrl | ParseFailure:
         private_suffix=private,
         flags=tuple(sorted(flags)),
     )
+
+
+_HOST_ENDS = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.\-]*:)?+[/\\]*+[^/\\?#]*[/\\?#]")
+
+
+def parse_start(raw: str) -> ParsedUrl | ParseFailure:
+    """The first MAX_URL_LEN characters of a longer input, when the whole host is among them. A
+    browser opens an address padded to any length, so refusing to look would let padding hide it.
+    What a browser drops (outer spaces, tabs, line breaks) is dropped before the cut."""
+    text = raw.strip(_C0_AND_SPACE)
+    for c in "\t\n\r":
+        text = text.replace(c, "")
+    if len(text) > MAX_URL_LEN and not _HOST_ENDS.match(text, 0, MAX_URL_LEN):
+        return _fail(FailReason.TOO_LONG, f"input exceeds {MAX_URL_LEN} characters")
+    return parse_url(text[:MAX_URL_LEN])

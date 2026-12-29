@@ -2,8 +2,9 @@
 
 The address must be a loopback one (127.0.0.1, ::1, localhost) over plain http with no credentials,
 path or query: anything else is refused when the client is built, so a mistyped or malicious setting
-can never send a macro to another machine. Responses are size-capped and redirects are never
-followed (core/intel/http.py). Errors carry fixed text, never the request.
+can never send a macro to another machine. A proxy set in the environment or in Windows is ignored
+for the same reason: it would be handed the whole request. Responses are size-capped and redirects
+are never followed (core/intel/http.py). Errors carry fixed text, never the request.
 """
 
 import json
@@ -54,7 +55,7 @@ class OllamaClient:
         transport: Any = None,  # a test transport; never set in production
     ) -> None:
         self.base, self.model = loopback_base(base_url), model
-        self.client: Client = make_client(transport, timeout=timeout)
+        self.client: Client = make_client(transport, timeout=timeout, trust_env=False)
 
     async def models(self) -> list[str]:
         """The model names installed locally (used by `status`)."""

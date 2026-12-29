@@ -17,6 +17,7 @@ from core.detection.engine import UrlAnalysis
 from core.detonate.models import PageReport
 from core.email.engine import EmailAnalysis
 from core.llm.ollama import OllamaClient
+from core.urls.parse import ParsedUrl, parse_url
 from rules.email.data import scoring as mail_scoring
 from rules.page import scoring as page_scoring
 
@@ -37,7 +38,11 @@ class Brain:
 
         if start.url is None or not report.alive:
             return analysis
-        url, domain = start.url.normalized, start.url.registered_domain
+        # the page is judged where it was, not where the link began: a shortener owns no page, and a
+        # brand's own redirector does not own the page it leads to (the page rules do the same)
+        landed = parse_url(report.final_url) if report.final_url else None
+        at = landed if isinstance(landed, ParsedUrl) and landed.host else start.url
+        url, domain = at.normalized, at.registered_domain
         fired = {s.rule_id for s in analysis.verdict.signals}
         found: list[tuple[str, str]] = []
 
