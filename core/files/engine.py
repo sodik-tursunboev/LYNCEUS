@@ -115,10 +115,11 @@ def _flags(name: str) -> tuple[str, list[str]]:
         name = _CONTROL.sub("?", name)
     if "/" in name or "\\" in name:
         flags.append("path_in_filename")
-        name = re.split(r"[\\/]", name)[-1]
-    if len(name) > 255:
+        name = re.split(r"[\\/]", name.rstrip("\\/ "))[-1]
+    name = name.rstrip(". ")  # as Windows stores it: "a.js." becomes a.js
+    if len(name) > 255:  # keep the end: the extension is there
         flags.append("long_filename")
-        name = name[:255]
+        name = name[:127] + "~" + name[-127:]
     return name or "unnamed", flags
 
 

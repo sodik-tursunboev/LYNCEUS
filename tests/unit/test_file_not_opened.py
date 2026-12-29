@@ -60,3 +60,14 @@ def test_a_sandbox_that_is_down_stays_an_error_so_the_agent_tries_again() -> Non
 
     a = analyze_file("invoice.pdf.js", 3, "", b"abc", run=down)
     assert (a.report.verdict.state, a.report.reason) == (VerdictState.ERROR, "sandbox_unavailable")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["invoice.pdf.js.", "invoice.pdf.js . ", "a" * 300 + ".pdf.js", "C:\\x\\invoice.pdf.js\\"],
+)
+def test_the_extension_survives_what_stands_around_it(name: str) -> None:
+    v = analyze_file(name, 3, "ab" * 32, None).report.verdict
+    assert {"email.dangerous_attachment", "email.double_extension"} <= {
+        s.rule_id for s in v.signals
+    }
