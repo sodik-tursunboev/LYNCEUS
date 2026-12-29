@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { State } from "../src/protocol";
 import { keyOf, RuleBook, VerdictCache } from "../src/store";
-import { heldWarning } from "../src/warning";
+import { heldWarning, settled } from "../src/warning";
 import { memoryKV } from "./helpers";
 
 const PAGE = "https://paypal-login.test/";
@@ -36,6 +36,11 @@ describe("what the warning page may say", () => {
     const kv = memoryKV();
     await new RuleBook(kv).take(await keyOf(PAGE), 10);
     expect(await heldWarning(await params(PAGE, "MALICIOUS"), kv)).toEqual({ state: "MALICIOUS", entry: null, exact: true });
+  });
+
+  it("a click in the first moment after the page appears is not a decision", () => {
+    expect(settled(1000, 1150)).toBe(false);
+    expect(settled(1000, 1800)).toBe(true);
   });
 
   it("hidden buttons are really hidden: .actions sets a display of its own", () => {

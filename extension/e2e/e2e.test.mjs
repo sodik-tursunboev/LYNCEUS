@@ -143,6 +143,7 @@ describe("acceptance 2: the browser half (headless Edge)", () => {
 
   it("continue anyway needs the agent to record it, then lets that exact URL through", async () => {
     const page = world.warned;
+    await sleep(1000); // a click right after the page appears does not count
     await page.click("#continue");
     await until(() => page.url().startsWith(phish().split("?")[0]), "the real page");
     expect(await page.$eval("h1", (e) => e.textContent)).toBe("fixture page");

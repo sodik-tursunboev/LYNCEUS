@@ -37,6 +37,16 @@ export function wording(state: State): { title: string; lead: string } {
     : { title: "This page looks suspicious", lead: "Lynceus stopped this page. It showed some signs of phishing, but not enough to be sure." };
 }
 
+const SETTLE_MS = 700;
+
+/**
+ * True for a click on a button the user can have read. A website can bring this page up under the pointer
+ * between the two clicks of a double click, so a click right after the page appears or gets the focus is not a decision.
+ */
+export function settled(shownAt: number, now: number): boolean {
+  return now - shownAt >= SETTLE_MS;
+}
+
 function text(id: string, value: string): void {
   const el = document.getElementById(id);
   if (el) el.textContent = value; // text only: nothing from a URL or a reason is ever parsed as HTML
@@ -87,8 +97,16 @@ async function main(): Promise<void> {
     list?.append(li);
   }
 
+  let shownAt = performance.now();
+  const shown = (): void => void (shownAt = performance.now());
+  window.addEventListener("focus", shown);
+  document.addEventListener("visibilitychange", shown);
   const proceed = (mistake: boolean) => (event: Event) => {
     if (!event.isTrusted) return; // only a real click counts
+    if (!settled(shownAt, performance.now())) {
+      text("status", "This page has only just appeared. Read it, then click again if you still want to continue.");
+      return;
+    }
     text("status", mistake ? "Recording your report and your decision..." : "Recording your decision...");
     chrome.runtime.sendMessage({ type: "override", url: params.url, ...(mistake ? { mistake: true } : {}) }).then(
       async (answer: { ok?: boolean } | undefined) => {
