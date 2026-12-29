@@ -16,3 +16,4 @@ Notes
 - Bundled so nothing is fetched at runtime. The list goes stale as suffixes are added; refresh by replacing the file and updating this table (a test pins the hash, so a changed file fails until the hash is updated on purpose).
 - The file is marked `-text` in `.gitattributes` so its bytes are never rewritten by line-ending conversion.
 - The PRIVATE section lists multi-tenant hosts (github.io, blogspot.com, ...). Those are treated as suffixes, so `evil.github.io` is its own registered domain and never inherits `github.io`'s reputation.
+- One rentable name the list does not have, `*.cloudapp.azure.com`, is added in `core/urls/psl.py` (`ALSO_RENTED`), not in the file.

@@ -9,6 +9,7 @@ Measured in docs/eval/learned-url.md; without the shipped weights it never fires
 
 from core.urls import popular
 from core.urls.parse import ParsedUrl
+from core.urls.psl import ALSO_RENTED
 from rules.url import SPEARPHISHING_LINK, rule
 from rules.url.data import official_domains
 
@@ -37,6 +38,8 @@ def learned_domain(u: ParsedUrl) -> str | None:
         return None
     if domain in official_domains() or popular.is_popular(domain) or popular.is_ranked(domain):
         return None  # DA5: a site Tranco ranks, even low, is an ordinary site, not a fresh name
+    if any(domain.endswith(rule[1:]) for rule in ALSO_RENTED):
+        return None  # not a suffix when the model was trained: it called 12 of 40 plain names bad
     p, pushes = model.probability(u)
     if p < model.threshold:
         return None

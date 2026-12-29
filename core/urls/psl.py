@@ -9,6 +9,9 @@ import ada_url
 DATA = Path(__file__).parent / "data" / "public_suffix_list.dat"
 _PRIVATE_SECTION = "===BEGIN PRIVATE DOMAINS==="
 _MAX_RULE_LABELS = 8  # a test checks every rule in the snapshot fits
+# Names anyone can rent that the list does not have. Without this, `paypal-login.<region>.cloudapp
+# .azure.com` belongs to azure.com, a Microsoft domain, and no rule looks at the rented name.
+ALSO_RENTED = ("*.cloudapp.azure.com",)
 
 
 class Match(NamedTuple):
@@ -51,6 +54,7 @@ def _load() -> _Rules:
         elif rule.startswith("*."):
             table, rule = wildcard, rule[2:]
         table[_ascii(rule)] = private
+    wildcard.update({rule.removeprefix("*."): True for rule in ALSO_RENTED})
     return _Rules(plain, wildcard, exception)
 
 

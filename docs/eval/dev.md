@@ -1,6 +1,6 @@
 # Eval report (url)
 
-Split `dev`, n=150. Engine `1.0.0`, ruleset `1.5.2+7f82bd70f782`. 2026-12-29 13:13Z.
+Split `dev`, n=150. Engine `1.0.0`, ruleset `1.5.2+ae6e7623293d`. 2026-12-29 16:43Z.
 
 **Synthetic positives measure rule correctness, not the real-world detection rate.** The same author wrote the rules and the corpus, from shared templates.
 
@@ -18,7 +18,7 @@ Split `dev`, n=150. Engine `1.0.0`, ruleset `1.5.2+7f82bd70f782`. 2026-12-29 13:
 | Abstain rate | 0.320 | 0.251 to 0.398 |
 | Error rate | 0.000 | |
 
-Latency per URL: p50 0.390 ms, p95 0.680 ms, max 14.106 ms. Wall time on a shared development machine: the same code measured 1.4 ms and 14 ms p50 hours apart, so read it as an order of magnitude.
+Latency per URL: p50 0.405 ms, p95 0.763 ms, max 13.815 ms. Wall time on a shared development machine: the same code measured 1.4 ms and 14 ms p50 hours apart, so read it as an order of magnitude.
 
 ## Rules
 

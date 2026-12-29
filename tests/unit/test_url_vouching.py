@@ -88,10 +88,24 @@ def test_a_wrapped_redirect_on_an_official_domain_is_never_benign(url: str) -> N
     "host",
     ["name.westeurope.cloudapp.azure.com", "gitlab.com", "wetransfer.com", "tenant.atlassian.net",
      "customervoice.microsoft.com", "lookerstudio.google.com", "groups.google.com",
-     "storage.cloud.google.com", "acrobat.adobe.com", "express.adobe.com", "drive.proton.me"],
+     "storage.cloud.google.com", "acrobat.adobe.com", "express.adobe.com", "drive.proton.me",
+     "t.me", "discord.gg", "paypal.me"],
 )  # fmt: skip
 def test_an_official_host_where_anyone_can_publish_is_never_benign(host: str) -> None:
     assert state(f"https://{host}/x") is V.UNKNOWN
+
+
+def test_googles_redirector_is_not_vouched_for_without_a_scheme_either() -> None:
+    assert state("https://www.google.com/url?q=evil.example") is V.UNKNOWN
+
+
+def test_a_name_rented_from_azure_is_judged_like_any_other() -> None:
+    """It belongs to whoever rented it, not to Microsoft."""
+    bad = analyze_url("https://paypal-login.eastus.cloudapp.azure.com/signin").verdict
+    assert "url.combosquat" in {s.rule_id for s in bad.signals}
+    assert bad.state in (V.SUSPICIOUS, V.MALICIOUS)
+    assert state("https://build-server-7.eastus.cloudapp.azure.com/") is V.UNKNOWN
+    assert state("https://portal.azure.com/") is V.BENIGN
 
 
 @pytest.mark.parametrize(

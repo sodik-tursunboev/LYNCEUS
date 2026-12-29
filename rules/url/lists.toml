@@ -91,10 +91,12 @@ shared_hosts = [
   "customervoice.microsoft.com", "groups.google.com", "lookerstudio.google.com",
   "colab.research.google.com", "storage.cloud.google.com", "express.adobe.com",
   "acrobat.adobe.com", "documentcloud.adobe.com", "indd.adobe.com", "drive.proton.me",
+  # channels, invitations and payment pages of anyone, on the brand's own short domain
+  "t.me", "discord.gg", "paypal.me",
 ]
 
 # Pages on official domains that send the visitor to an address the URL does not show in a readable
 # form (ad clicks, search-result clicks, tracked links): never allowlisted. No score comes from them.
 opaque_redirects = [
-  "google.com/aclk", "bing.com/aclick", "bing.com/ck/a", "linkedin.com/slink",
+  "google.com/url", "google.com/aclk", "bing.com/aclick", "bing.com/ck/a", "linkedin.com/slink",
 ]
