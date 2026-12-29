@@ -33,7 +33,12 @@ interface Tab {
   warned?: string | null;
   /** True while our warning page is what the tab shows (or a new tab is taking its place). */
   covered?: boolean;
+  /** Questions about pages that were only starting to open, counted since `since`. */
+  early?: { since: number; count: number };
 }
+
+/** Asking before a page is there is a head start; the page is asked about again when it opens. Per tab and minute. */
+const EARLY_QUESTIONS = 30;
 
 /** How long the warning page gets to appear. It is a local file, so a second is long. */
 const APPEARS_MS = 1000;
@@ -108,6 +113,18 @@ export class Guard {
     if (warning) tab.warned = warning.get("s");
   }
 
+  /**
+   * The core answers a limited number of questions a minute for all tabs together, and a page can start
+   * hundreds of navigations a second that never become a page. Past the limit a tab is asked about only
+   * when a page has really opened in it.
+   */
+  private mayAskEarly(tabId: number): boolean {
+    const tab = this.tabs.get(tabId);
+    if (!tab) return false; // closed meanwhile
+    if (!tab.early || this.now() - tab.early.since > 60_000) tab.early = { since: this.now(), count: 0 };
+    return ++tab.early.count <= EARLY_QUESTIONS;
+  }
+
   /** A navigation ended without a page. Only when the browser gave it up is the old page still there; otherwise the tab shows an error for the new address. */
   onNavigationFailed(d: { tabId: number; frameId: number; url: string; error: string }): void {
     const tab = this.tabs.get(d.tabId);
@@ -123,6 +140,7 @@ export class Guard {
 
     const entry = await this.cache.get(key);
     if (!entry) {
+      if (!d.committed && !this.mayAskEarly(d.tabId)) return;
       const judged = (reply: Reply): Promise<void> => this.judged(d.tabId, d.url, key, reply);
       await judged(await this.link.request({ type: "check_url", url: askedForm(d.url) }, undefined, (reply) => void judged(reply)));
       return;

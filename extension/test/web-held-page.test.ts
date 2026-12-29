@@ -63,3 +63,25 @@ describe("the warning page did not make it into the tab", () => {
     for (const t of [there, elsewhere, closed, continued]) expect(t.browser.replaced).toEqual([]);
   });
 });
+
+describe("a page that starts hundreds of navigations that never finish", () => {
+  const asked = (t: ReturnType<typeof setup>) => t.link.calls.filter((c) => c.type === "check_url").length;
+
+  it("cannot use up the checks of the other tabs", async () => {
+    const t = setup();
+    for (let i = 0; i < 500; i++) await t.start(`https://flood.test/204?${i}`);
+    expect(asked(t)).toBeLessThanOrEqual(30);
+  });
+
+  it("a page that really opens is always asked about, and after a minute early checks are back", async () => {
+    const t = setup();
+    for (let i = 0; i < 500; i++) await t.start(`https://flood.test/204?${i}`);
+    const before = asked(t);
+    await t.commit(BAD);
+    expect(asked(t)).toBe(before + 1);
+    expect(new URL(t.browser.tabs.at(-1)!.url).searchParams.get("u")).toBe(BAD);
+    t.pass(60_001);
+    await t.start("https://later.test/");
+    expect(asked(t)).toBe(before + 2);
+  });
+});
