@@ -72,14 +72,16 @@ def prompt(url: str, domain: str, r: PageReport) -> str:
     fields = [f"{f.type}:{f.hint}"[:60] for f in r.fields()][:20]
     targets = [parse_url(f.action) for f in r.forms]
     posts = sorted({t.host for t in targets if isinstance(t, ParsedUrl) and t.host})[:10]
-    page = "\n".join([f"Title: {r.title}", "Headings: " + " | ".join(r.headings),
-                      f"Visible text:\n{r.text[:3000]}"])  # fmt: skip
-    return (
-        f"Address: {url[:300]}\nRegistered domain: {domain}\n"
-        f"Form fields (type:name): {', '.join(fields) or 'none'}\n"
-        f"Forms send to: {', '.join(posts) or 'none'}\n"
-        f"Page content:\n{fenced(page, 4000)}"
-    )
+    # everything the page or its address says goes inside the fence, field names included: outside
+    # it stands only what the code worked out itself
+    page = "\n".join([
+        f"Address: {url[:300]}",
+        f"Form fields (type:name): {', '.join(fields) or 'none'}",
+        f"Forms send to: {', '.join(posts) or 'none'}",
+        f"Title: {r.title}", "Headings: " + " | ".join(r.headings),
+        f"Visible text:\n{r.text[:3000]}",
+    ])  # fmt: skip
+    return f"Registered domain: {domain}\nPage:\n{fenced(page, 6000)}"
 
 
 def findings(
@@ -93,7 +95,7 @@ def findings(
         quotes = [q for q in check.verified(answer.brand_quotes, source)
                   if check.norm(answer.brand) in check.norm(q)]  # fmt: skip
         brand = check.find_brand(answer.brand, page_brands())
-        name = brand.name if brand else answer.brand.strip()
+        name = brand.name if brand else check.shown(answer.brand)
         if quotes and check.foreign(answer.brand, brand, domain):
             listed = "" if brand else " (a brand not on Lynceus's lists)"
             out.append((

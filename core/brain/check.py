@@ -24,6 +24,12 @@ def norm(text: str) -> str:
     return _SPACE.sub(" ", text).strip()
 
 
+def shown(text: str) -> str:
+    """A name the model wrote, for an explanation: nothing invisible, nothing that turns or breaks
+    the line around it."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+
+
 def quoted(quote: str, source: str) -> bool:
     q = norm(quote)
     return len(q) >= MIN_QUOTE and q in norm(source)

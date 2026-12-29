@@ -96,8 +96,11 @@ def prompt(scan: MessageScan) -> str:
     sender = scan.headers.from_[0] if scan.headers.from_ else None
     reply = scan.headers.reply_to[0].domain if scan.headers.reply_to else "none"
     who = f"{sender.name} <{sender.domain}>" if sender else "unknown"
-    body = f"Subject: {scan.headers.subject}\n\n{scan.excerpt[:3500]}"
-    return f"Sender: {who[:200]}\nReplies go to: {reply}\nEmail:\n{fenced(body, 4000)}"
+    body = (  # the sender chose all of it, the name in front of the address included
+        f"Sender: {who[:200]}\nReplies go to: {reply[:200]}\n"
+        f"Subject: {scan.headers.subject}\n\n{scan.excerpt[:3500]}"
+    )
+    return f"Email:\n{fenced(body, 4500)}"
 
 
 def _words(codes: Sequence[str]) -> str:
