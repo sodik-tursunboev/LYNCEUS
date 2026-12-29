@@ -128,3 +128,18 @@ def test_a_proxy_that_does_not_answer_is_our_failure_not_a_dead_page(
     report = answers(monkeypatch, f"print({reply!r})")
     assert (report.status, report.error) == ("error", "egress")
     assert runner._checked_at == []  # the next page checks the set-up again
+
+
+def test_an_address_grown_by_encoding_still_reaches_the_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[bytes] = []
+    monkeypatch.setattr(runner, "ensure_ready", lambda: None)
+    monkeypatch.setattr(
+        runner, "_run", lambda _name, request: sent.append(request) or PageReport(status="ok")
+    )
+    start = analyze_url("https://quiet-shop.test/?q=" + "\u6f22" * 4000)  # 9 characters each
+    assert start.url is not None and len(start.url.normalized) > 30_000
+    runner.detonate(start.url.normalized)
+    assert len(sent[0]) < 10_000  # what the container reads: more is cut, and then not JSON
+    assert json.loads(sent[0])["url"].startswith("https://quiet-shop.test/?q=%E6%BC%A2")

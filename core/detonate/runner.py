@@ -22,6 +22,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from core.detonate.models import PageReport
+from core.urls.parse import MAX_URL_LEN
 
 log = logging.getLogger(__name__)
 IMAGE = "lynceus-detonator:1.2.0"
@@ -169,6 +170,7 @@ def detonate(url: str) -> PageReport:
         raise Unavailable("busy")
     try:
         name = f"lynceus-dn-{uuid.uuid4().hex[:12]}"
-        return _run(name, json.dumps({"url": url, "proxy": PROXY}).encode())
+        # cut where the container cuts it: a longer request would not be read whole
+        return _run(name, json.dumps({"url": url[:MAX_URL_LEN], "proxy": PROXY}).encode())
     finally:
         _slots.release()
