@@ -1,6 +1,7 @@
 """Rules about the links in a message: what they say versus where they go."""
 
 import re
+from collections.abc import Iterator
 
 from core.sandbox.guest.textscan import find_urls
 from core.urls import psl
@@ -13,11 +14,17 @@ _DOMAIN = re.compile(r"(?<![\w@.-])((?:[a-z0-9-]{1,63}\.)+[a-z][a-z0-9-]{1,23})(
 _PAGE_KINDS = ("a", "area")
 
 
-def shown_target(text: str) -> ParsedUrl | None:
-    """The site a link's visible text claims to go to, if it names one."""
+def _official(domain: str) -> bool:
+    labels = domain.lower().split(".")
+    return any(".".join(labels[i:]) in official_domains() for i in range(len(labels) - 1))
+
+
+def shown_targets(text: str) -> Iterator[str]:
+    """The sites a link's visible text names, as registered domains. The first few of any kind, and
+    every well-known one: other addresses written in front must not push it out of sight."""
     urls, _ = find_urls(text, 3, 300)
-    candidates = list(urls) + [m.group(1) for m in _DOMAIN.finditer(text)][:3]
-    for candidate in candidates:
+    named = [m.group(1) for m in _DOMAIN.finditer(text)]
+    for candidate in [*urls, *named[:3], *filter(_official, named)]:
         parsed = parse_url(candidate)
         if (
             isinstance(parsed, ParsedUrl)
@@ -25,8 +32,7 @@ def shown_target(text: str) -> ParsedUrl | None:
             and parsed.host
             and psl.known_suffix(parsed.host)
         ):
-            return parsed
-    return None
+            yield parsed.registered_domain
 
 
 def _mismatches(ctx: Ctx, brand: bool) -> list[tuple[str, str]]:
@@ -36,12 +42,14 @@ def _mismatches(ctx: Ctx, brand: bool) -> list[tuple[str, str]]:
         if link.kind not in _PAGE_KINDS or link.parsed is None or not link.text:
             continue
         real = link.parsed.registered_domain
-        target = shown_target(link.text)
-        shown = target.registered_domain if target else None
-        if shown is None or real is None or shown == real:
+        if real is None:
             continue
-        if (shown in official_domains()) is brand:
-            out.append((shown, real))
+        for n, shown in enumerate(shown_targets(link.text)):
+            if shown == real or (n and not brand):
+                break  # it says where it goes, or: only the first name counts for unknown sites
+            if (shown in official_domains()) is brand:
+                out.append((shown, real))
+                break
     return out
 
 

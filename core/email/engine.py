@@ -402,7 +402,9 @@ def _signals(ctx: Ctx, raw_hash: str) -> tuple[list[Signal], list[Evidence]]:
     return signals, evidence
 
 
-def _explain(scored: Scored, signals: list[Signal], scan: MessageScan) -> str:
+def _explain(
+    scored: Scored, signals: list[Signal], scan: MessageScan, links: list[LinkInfo]
+) -> str:
     if scored.state is VerdictState.UNKNOWN:
         base = (
             f"{len(signals)} weak signal(s), not enough to call it."
@@ -414,6 +416,9 @@ def _explain(scored: Scored, signals: list[Signal], scan: MessageScan) -> str:
         why = f"Score {scored.risk_score} from: {', '.join(s.rule_id for s in signals)}."
     if scan.limits_hit:
         why += f" Partial analysis: the scan stopped at {', '.join(scan.limits_hit)}."
+    # past the cap, not readable as a URL, or cut short by the URL engine
+    if n := sum(1 for link in links if link.analysis is None or link.analysis.reason):
+        why += f" {n} link{' was' if n == 1 else 's were'} not fully analysed."
     return why
 
 
@@ -509,7 +514,7 @@ def analyze_message(
         scored = score(signals, False, scoring())
         if scored.state is VerdictState.MALICIOUS:
             scored = scored._replace(recommended_response=ResponseAction.QUARANTINE)
-        verdict = _verdict(aid, scored, signals, evidence, _explain(scored, signals, scan))
+        verdict = _verdict(aid, scored, signals, evidence, _explain(scored, signals, scan, links))
         report = EmailReport(
             verdict=verdict, evidence=tuple(evidence), reason=None,
             summary=_summary(scan, links, relative), links=_link_report(links),

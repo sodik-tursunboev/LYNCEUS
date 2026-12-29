@@ -9,6 +9,7 @@ from rules.url.data import brands, official_domains
 
 _SPLIT = re.compile(r"[^a-z0-9]+")
 _URL_SYNTAX = re.compile(r"[\x00-\x20/\\?#@:%]")
+_SERVER = re.compile(r"([A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,10})(?=[\s(]|$)")
 _CAPITAL_I = re.compile(r"(?<=[a-z])I")  # "PayPaI"
 
 
@@ -68,7 +69,9 @@ def auth_failure(ctx: Ctx) -> str | None:
         for name, value in (("dmarc", auth.dmarc), ("spf", auth.spf), ("dkim", auth.dkim))
         if value in ("fail", "softfail")
     ]
-    where = auth.authserv or "an unnamed server"
+    # its name only: receivers may leave it out, and then this is the sender's own text
+    named = _SERVER.match(auth.authserv or "")
+    where = named.group(1) if named else "an unnamed server"
     return f"{', '.join(failed)} according to {where}" if failed else None
 
 
