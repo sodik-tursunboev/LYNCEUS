@@ -10,17 +10,16 @@ import sys
 from pathlib import Path
 
 import pytest
+from pshelp import clean_env
 
 DEPLOY = Path(__file__).parents[2] / "deploy"
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell scripts")
 
 
 def ps(script: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    import os
-
     return subprocess.run(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
-        capture_output=True, text=True, timeout=120, env={**os.environ, **(env or {})},
+        capture_output=True, text=True, timeout=120, env={**clean_env(), **(env or {})},
     )  # fmt: skip
 
 

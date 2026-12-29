@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>Lynceus.NativeHost</RootNamespace>
     <AssemblyName>Lynceus.NativeHost</AssemblyName>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers> <!-- what the installer is built for; the lock file has it -->
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Lynceus.Ipc\Lynceus.Ipc.csproj" />

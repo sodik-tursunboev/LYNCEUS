@@ -2,6 +2,7 @@
   <PropertyGroup>
     <RootNamespace>Lynceus.Ipc</RootNamespace>
     <AssemblyName>Lynceus.Ipc</AssemblyName>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers> <!-- what the installer is built for; the lock file has it -->
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Lynceus.Agent.Tests" />

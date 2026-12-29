@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>Lynceus.Agent</RootNamespace>
     <AssemblyName>Lynceus.Agent</AssemblyName>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers> <!-- what the installer is built for; the lock file has it -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>

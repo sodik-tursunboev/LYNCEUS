@@ -4,13 +4,13 @@ folder permissions the check did not see. The order of the steps is read from th
 checked anywhere); what PowerShell itself does is checked on Windows only, in a temp folder."""
 
 import json
-import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from pshelp import clean_env
 
 DEPLOY = Path(__file__).parents[2] / "deploy"
 windows = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell scripts")
@@ -24,7 +24,7 @@ def ps(script: str) -> str:
     done = subprocess.run(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
          f"$ErrorActionPreference = 'Stop'; . '{DEPLOY / 'Acl.ps1'}'; {script}"],
-        capture_output=True, text=True, timeout=120, env={**os.environ},
+        capture_output=True, text=True, timeout=120, env=clean_env(),
     )  # fmt: skip
     assert done.returncode == 0, done.stderr
     return done.stdout.strip()
