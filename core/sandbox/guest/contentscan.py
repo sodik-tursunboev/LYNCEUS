@@ -31,17 +31,19 @@ PROGRAM = {"vbscript", "jscript", "powershell", "batch", "hta", "wsf", "html"}
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
 # ---- what kind of text is it? ------------------------------------------------------------------
+# The text is hostile, so no pattern in this file may put two blank runs next to each other or start
+# one at every line: 100 KB of blank lines would then take minutes (see test_guest_time.py).
 _HINTS = {
     "hta": re.compile(
         r"(?i)<hta:application|<script[^>]{0,80}language\s*=\s*[\"']?(?:vbscript|jscript)"
     ),
     "wsf": re.compile(r"(?i)<job\b|<package\b|<scriptlet\b"),
     "vbscript": re.compile(
-        r"(?im)\bwscript\.|\bcreateobject\s*\(|on\s+error\s+resume\s+next|^\s*dim\s+\w+"
-        r"|^\s*set\s+\w+\s*=\s*createobject|\bmsgbox\b|\bend\s+(?:sub|function|if)\b"
+        r"(?im)\bwscript\.|\bcreateobject\s*\(|on\s+error\s+resume\s+next|^[^\S\n]*dim\s+\w+"
+        r"|^[^\S\n]*set\s+\w+\s*=\s*createobject|\bmsgbox\b|\bend\s+(?:sub|function|if)\b"
     ),
     "jscript": re.compile(
-        r"(?i)\bactivexobject\b|\bwscript\.(?:echo|shell|createobject)|\bfunction\s+\w*\s*\("
+        r"(?i)\bactivexobject\b|\bwscript\.(?:echo|shell|createobject)|\bfunction\s+(?:\w+\s*)?\("
         r"|\bvar\s+\w+\s*=|\beval\s*\(|\bunescape\s*\(|\bfromcharcode\b|=>\s*\{"
     ),
     "powershell": re.compile(
@@ -50,9 +52,9 @@ _HINTS = {
         r"|\[(?:system|convert|text|io|reflection)\.[a-z.]+\]|\b(?:powershell|pwsh)(?:\.exe)?\s+-"
     ),
     "batch": re.compile(
-        r"(?im)^\s*@?echo\s+off|^\s*setlocal\b|^\s*(?:goto|call)\s+[:\w]|%comspec%"
-        r"|\bcmd(?:\.exe)?\s+/[ck]\b|^\s*if\s+(?:not\s+)?(?:exist|defined|errorlevel)\b"
-        r"|^\s*for\s+/?[a-z]?\s+%%?\w"
+        r"(?im)^[^\S\n]*@?echo\s+off|^[^\S\n]*setlocal\b|^[^\S\n]*(?:goto|call)\s+[:\w]|%comspec%"
+        r"|\bcmd(?:\.exe)?\s+/[ck]\b|^[^\S\n]*if\s+(?:not\s+)?(?:exist|defined|errorlevel)\b"
+        r"|^[^\S\n]*for\s(?:\s*(?:/[a-z]?|[a-z]))?\s+%%?\w"
     ),
 }
 _FAMILY_ORDER = ("hta", "wsf", "powershell", "vbscript", "jscript", "batch")
@@ -91,7 +93,7 @@ INDICATORS: dict[str, re.Pattern[str]] = {
         _I,
     ),
     "hidden_window": re.compile(
-        r"-w(?:indowstyle)?\s+hidden|\bvbhide\b|\.run\s*[^\n]{0,200},\s*0\b|createnowindow"
+        r"-w(?:indowstyle)?\s+hidden|\bvbhide\b|\.run\s*+[^\n]{0,200},\s*0\b|createnowindow"
         r"|windowstyle\s*=\s*0",
         _I,
     ),
@@ -148,7 +150,7 @@ _FROMCHARCODE = re.compile(
 )
 _PS_CHAR = re.compile(r"(?i)\[char\]\s*(0x[0-9a-f]{1,4}|\d{1,5})")  # PowerShell
 _PS_CHARS = re.compile(
-    r"(?i)\[char\[\]\]\s*\(?\s*((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){0,300}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)?"
+    r"(?i)\[char\[\]\]\s*(?:\(\s*)?((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){0,300}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)?"
 )
 _ESC_X = re.compile(r"\\x([0-9a-fA-F]{2})")
 _ESC_U = re.compile(r"\\u([0-9a-fA-F]{4})")
@@ -228,10 +230,10 @@ def to_text(data: bytes) -> str:
 
 
 def _inflate(data: bytes) -> bytes | None:
-    """Raw deflate or zlib, as PowerShell loaders use; never more than the decoded budget."""
+    """Raw deflate or zlib, as PowerShell loaders use; never more than is examined of one file."""
     for wbits in (-15, 15):
         try:
-            out = zlib.decompressobj(wbits).decompress(data, MAX_SCAN_DECODED_TOTAL)
+            out = zlib.decompressobj(wbits).decompress(data, MAX_CONTENT_BYTES)
         except zlib.error:
             continue
         if out:
@@ -297,6 +299,7 @@ def _decode_blobs(text: str, st: _State, depth: int) -> None:
 
 def _inspect_decoded(blob: bytes, st: _State, depth: int) -> None:
     inflated = _inflate(blob)
+    st.left -= len(inflated or b"")
     for data in (blob, inflated):
         if data is None:
             continue
@@ -323,7 +326,9 @@ def _scan_text(text: str, st: _State, depth: int) -> None:
     norm, hits = normalize(text)
     st.obfuscation += hits
     for name, pattern in INDICATORS.items():
-        n = max(len(pattern.findall(text)), len(pattern.findall(norm)))
+        n = len(pattern.findall(text))
+        if hits:
+            n = max(n, len(pattern.findall(norm)))
         if n:
             st.add(name, n)
     st.take_urls(norm)

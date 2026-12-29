@@ -1,13 +1,19 @@
 """No small input may keep the sandbox busy: past the CPU limit everything found is lost, so a slow
 pattern is a way to switch the analysis off. Each case took ten seconds to hours before its fix."""
 
+import base64
 import time
+import zlib
 from collections.abc import Callable
 
+import contentscan
 import htmlscan
 import limits
 import mailparse
 import pytest
+import vbaanalyze
+import vbaeval
+import xlmscan
 
 LIMIT = 5.0  # seconds of this process's own CPU time: the slowest case takes well under two
 
@@ -68,6 +74,91 @@ def test_a_style_rule_for_one_tag_still_counts_only_for_that_tag() -> None:
     css = "<style>.x{display:block} a.x{display:none} p.x{display:block}</style>"
     links = page(css + '<a class="x y" href="https://a.test/">1</a><p class="x">2').links
     assert links[0]["flags"] == ["hidden"]
+
+
+DROPPER = 'Set s = CreateObject("WScript.Shell")\ns.Run "cmd /c x"\nDim a\n'
+SCRIPTS = {
+    "blank lines": DROPPER + "\n" * 400_000,
+    "blanks after a word": DROPPER + "function" + " " * 390_000,
+    "blanks after [char[]]": DROPPER + "[char[]]" + " " * 390_000,
+    "blanks after .run": DROPPER + "x.run" + " " * 390_000,
+    "codes without an end": DROPPER + "string.fromcharcode(" + "1," * 190_000,
+}
+
+
+@pytest.mark.parametrize("name", sorted(SCRIPTS))
+def test_a_script_cannot_stall_the_scanner(name: str) -> None:
+    found = quick(lambda: contentscan.scan_content(SCRIPTS[name].encode(), None))
+    assert isinstance(found, dict)
+    assert found["family"] == "vbscript" and found["indicators"]["exec_shell"] >= 2
+
+
+def test_a_deflated_layer_is_charged_for_what_it_becomes() -> None:
+    def blob(n: int) -> str:
+        text = f"var x{n} = 1; " * 70_000
+        return base64.b64encode(zlib.compress(text.encode())[2:-4]).decode()
+
+    script = DROPPER + "\n".join(f'a = "{blob(n)}"' for n in range(16))
+    found = quick(lambda: contentscan.scan_content(script.encode(), None))
+    assert isinstance(found, dict) and found["truncated"] and found["layers"] == 1
+
+
+MACRO = 'Sub AutoOpen()\nShell "cmd /c x"\nEnd Sub\n'
+MACROS = {
+    "blank lines": MACRO + "\n" * 290_000,
+    "blanks after run": MACRO + "Sub b()\nx = application.run" + " " * 290_000 + '"\nEnd Sub',
+    "blanks after getobject": MACRO + "Sub b()\nx = getobject(" + " " * 290_000 + '"\nEnd Sub',
+    "one long procedure behind every entry point": "".join(
+        f"Sub {name}()\nbig\nEnd Sub\n" for name in sorted(vbaeval.AUTOEXEC - {"autoopen"})
+    ) + MACRO + "Sub big()\n" + "x = x + 1\n" * 25_000 + "End Sub\n",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", sorted(MACROS))
+def test_a_macro_cannot_stall_the_scanner(name: str) -> None:
+    st = contentscan._State()  # noqa: SLF001
+    quick(lambda: vbaanalyze.analyze([MACROS[name]], st))
+    assert st.counts["macro_autoexec_reaches_sink"] == 1
+
+
+def sheet(cells: str) -> bytes:
+    run = '<c r="A1"><f>EXEC("cmd /c calc")</f></c>'
+    return f'<?xml version="1.0"?><xm:macrosheet xmlns:xm="x">{run}{cells}</xm:macrosheet>'.encode()
+
+
+def cell(ref: str, formula: str) -> str:
+    return f'<c r="{ref}"><f>{formula}</f></c>'
+
+
+SHEETS = {
+    "cells that never close": '<c r="B1">' * 40_000,
+    "tags that never close": "<c " * 120_000,
+    "formulas that never close": '<c r="B1">' + "<f>" * 100_000,
+    "a formula nested too deep": cell("B1", "(" * 1500 + "1"),
+    "a value doubled forty times": cell("B1", '"' + "A" * 30_000 + '"')
+    + "".join(cell(f"B{i}", f"B{i - 1}&amp;B{i - 1}") for i in range(2, 42)),
+    "the longest value used everywhere": cell("B1", '"' + "A" * 32_000 + '"')
+    + "".join(cell(f"C{i}", "EXEC(" + "&amp;".join(["B1"] * 6) + ")") for i in range(1, 8000)),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SHEETS))
+def test_a_macro_sheet_cannot_stall_or_break_the_scanner(name: str) -> None:
+    found = quick(lambda: xlmscan.scan_xlm_xml(sheet(SHEETS[name])))
+    assert isinstance(found, dict)
+    assert found["indicators"]["exec_shell"] >= 1 and found["indicators"]["xlm_macro"] == 1
+    assert found["truncated"] is True or name == "a value doubled forty times"
+
+
+def test_a_macro_sheet_is_read_as_xml_not_as_text() -> None:
+    one = '<c r=\'B2\'><f>&#69;XEC(CONCATENATE("cmd /c ","calc"))</f></c>'
+    doc = f"<?xml version='1.0'?><x:s xmlns:x='u'>{one.replace('<c ', '<x:c ')}</x:s>"
+    doc = doc.replace("</c>", "</x:c>").replace("<f>", "<x:f a='>'>").replace("</f>", "</x:f>")
+    for data in (doc.encode(), doc.encode("utf-16")):
+        assert xlmscan.scan_xlm_xml(data)["indicators"]["exec_shell"] >= 2
+        assert "EXEC(" in xlmscan.excerpt(data)
+    bomb = '<!DOCTYPE s [<!ENTITY a "aaaaaaaaaa">]><s><c r="A1"><f>EXEC("&a;")</f></c></s>'
+    assert xlmscan.scan_xlm_xml(bomb.encode())["truncated"] is True
 
 
 def test_a_file_name_cannot_stall_the_scanner() -> None:
