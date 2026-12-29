@@ -193,6 +193,9 @@ export const Spinner = ({ label }: { label?: string }) => (
   <span className="spinner" role="status"><Icon name="CircleNotch" size={18} />{label ? <span>{label}</span> : null}</span>
 );
 
+/** Is the core answering now? After a failed check the last good answer is still in `data`, so that alone says nothing. */
+export const coreAnswers = (health: { data: { status: string } | null; error: string | null }): boolean => health.error === null && health.data?.status === "ok";
+
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[], everyMs = 0): { data: T | null; error: string | null; reload: () => void } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);

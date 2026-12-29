@@ -10,7 +10,7 @@ import { GO } from "./keys";
 import { consequence, LABEL, MAIL_LABEL, type Verb } from "./policy";
 import { VERDICT, type Tone } from "./theme";
 import type { EventRow, IntelHealth, MailboxStatus, RuleFeedback, VerdictState } from "./types";
-import { Badge, Chip, Empty, ErrorLine, PageTitle, Panel, Skeleton, useLoad } from "./ui";
+import { Badge, Chip, coreAnswers, Empty, ErrorLine, PageTitle, Panel, Skeleton, useLoad } from "./ui";
 
 const Ago = ({ iso }: { iso: string }) => <time dateTime={iso} title={when(iso)}>{relativeTime(iso, Date.now())}</time>;
 
@@ -42,9 +42,9 @@ export function ProtectionPage({ api }: { api: Api }) {
   const health = useLoad(() => api.health(), [api], 5000);
   const mailbox = useLoad(() => api.mailbox(), [api], 10000);
   const intel = useLoad<IntelHealth>(() => api.intelHealth(), [api], 30000);
-  const up = health.data?.status === "ok";
-  const mail = MAIL[mailbox.data?.state ?? ""] ?? { tone: "info" as Tone, text: mailbox.data?.state ?? "…", help: "" };
-  const m: MailboxStatus | null = mailbox.data;
+  const up = coreAnswers(health);
+  const mail = mailbox.error ? { tone: "warn" as Tone, text: "unknown", help: "The core did not say how the mailbox is doing." } : MAIL[mailbox.data?.state ?? ""] ?? { tone: "info" as Tone, text: mailbox.data?.state ?? "…", help: "" };
+  const m: MailboxStatus | null = mailbox.error ? null : mailbox.data;
   return (
     <>
       <PageTitle icon="ShieldStar" title="Protection" lead="Every guard Lynceus runs, and what each one is doing right now. Anything that is off says so, and how to turn it on." />

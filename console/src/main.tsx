@@ -7,7 +7,7 @@ import { isTyping, readKey } from "./keys";
 import { ActionsPage, AllowPage, AuditPage, EventPage, EventsPage, Overview } from "./pages";
 import { applyTheme, browserStore, readTheme, THEME_CHOICES, writeTheme, type ThemeChoice } from "./prefs";
 import { FeedbackPage, GuidePage, ProtectionPage } from "./tabs";
-import { Chip, useLoad } from "./ui";
+import { Chip, coreAnswers, useLoad } from "./ui";
 import { AnalyzePage } from "./workbench";
 
 const env = { storage: window.sessionStorage, location: window.location, history: window.history };
@@ -74,7 +74,7 @@ function Login({ onDone }: { onDone: () => void }) {
 
 function CoreStatus({ api }: { api: Api }) {
   const health = useLoad(() => api.health(), [api], 5000);
-  const up = health.data?.status === "ok";
+  const up = coreAnswers(health);
   return (
     <Chip tone={up ? "ok" : health.error ? "bad" : "info"} icon={up ? "Heartbeat" : "WarningOctagon"}>
       {up ? "Core running" : health.error ? "Core not reachable" : "Checking…"}
