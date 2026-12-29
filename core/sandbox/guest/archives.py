@@ -219,6 +219,16 @@ def _safe_read(st: _State, reader: Any, n: int) -> bytes:
 _DAMAGED = (zlib.error, lzma.LZMAError, OSError, EOFError, ValueError)
 
 
+def _past_zeros(packed: memoryview, at: int) -> int:
+    """Where the next byte other than zero stands. Looks at the padding only, never at the rest."""
+    while at < len(packed):
+        block = bytes(packed[at : at + 4096])
+        if rest := block.lstrip(b"\0"):
+            return at + len(block) - len(rest)
+        at += len(block)
+    return at
+
+
 def _streams(
     new: Callable[[], Any], packed: memoryview, cap: int, step: int, most: int, out: bytearray
 ) -> str | None:
@@ -227,7 +237,7 @@ def _streams(
     at, count = 0, 0
     while at < len(packed) and len(out) < cap:
         if count and packed[at] == 0:  # padding between two streams
-            at = len(packed) - len(bytes(packed[at:]).lstrip(b"\0"))
+            at = _past_zeros(packed, at)
         if count and (packed[at : at + 2] != packed[:2] or most == 1):
             return None  # not another stream: whatever stands behind the last one is ignored
         if count == most:
@@ -255,7 +265,7 @@ def _unpack(
     """At most `cap` bytes. A damaged stream gives what comes out before the damage."""
     out = bytearray()
     try:
-        limit = _streams(new, packed, cap, len(packed), most, out)
+        limit = _streams(new, packed, cap, 1 << 16, most, out)
     except _DAMAGED:
         limit = "bad_archive"
         if st.repairs:

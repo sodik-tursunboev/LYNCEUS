@@ -2,10 +2,14 @@
 pattern is a way to switch the analysis off. Each case took ten seconds to hours before its fix."""
 
 import base64
+import bz2
+import gzip
+import lzma
 import time
 import zlib
 from collections.abc import Callable
 
+import archives
 import contentscan
 import htmlscan
 import limits
@@ -196,3 +200,10 @@ def test_a_flood_of_empty_parts_does_not_cost_the_first_ones() -> None:
     assert isinstance(scan, dict) and "parts" in scan["limits_hit"]
     assert [link["url"] for link in scan["links"]] == ["https://evil-site.test/"]
     assert len(scan["parts"]) == limits.MAX_PARTS - 1  # the container is the other one
+
+
+@pytest.mark.parametrize("pack", [gzip.compress, bz2.compress, lzma.compress])
+def test_many_padded_streams_in_a_large_file_cost_no_time(pack: Callable[[bytes], bytes]) -> None:
+    padded = (pack(b"") + bytes(4)) * 999 + pack(b"MZ" + bytes(100))
+    found = quick(lambda: archives.scan_archive(padded + b"\x01" * (15 << 20)))
+    assert isinstance(found, dict) and "exe" in str(found)  # the last stream is still read
