@@ -35,6 +35,7 @@ from core.risk.scoring import Scored, score
 from core.urls.parse import ParsedUrl, parse_url
 from rules.email import RULES, Ctx, FileInfo, HashHit, LinkInfo
 from rules.email.data import ruleset_version, scoring
+from rules.email.sender import is_domain
 
 ENGINE_VERSION = "email-1.2.0"
 MAX_MESSAGE_BYTES = 10 * 1024 * 1024
@@ -349,7 +350,7 @@ def _sender(scan: MessageScan) -> tuple[UrlAnalysis | None, str | None]:
     if not scan.headers.from_:
         return None, None
     domain = scan.headers.from_[0].domain.strip().lower()
-    if not domain or len(domain) > 253 or "/" in domain or "@" in domain:
+    if not is_domain(domain):
         return None, None
     return analyze_url(f"https://{domain}/"), domain
 
