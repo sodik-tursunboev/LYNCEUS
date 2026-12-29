@@ -4,6 +4,7 @@ import pytest
 from mailhelp import eml, parsed
 
 EVIL = "dmarc=pass@evil.test"
+RLO = chr(0x202E)
 
 
 def auth(header: str) -> tuple[str | None, str | None, str | None]:
@@ -38,3 +39,29 @@ def test_the_usual_forms_are_read_as_before() -> None:
     assert auth(two) == ("softfail", "pass", "pass")
     assert auth("mx.test dmarc=fail") == (None, None, "fail")
     assert auth("mx.test; dmarc=strange") == (None, None, "unknown")
+
+
+def raw(**headers: str) -> bytes:
+    """A message whose headers are plain UTF-8, as RFC 6532 allows and mail programs show."""
+    lines = [f"{k.replace('_', '-')}: {v}\r\n" for k, v in headers.items()]
+    return ("".join(lines) + "\r\nhi").encode()
+
+
+def test_headers_in_plain_utf_8_are_read_as_they_are_shown() -> None:
+    scan = parsed(raw(From="P\u00e1yPal <x@evil.test>", Subject="Zap\u0142a\u0107 faktur\u0119"))
+    assert scan.headers.from_[0].name == "P\u00e1yPal"
+    assert scan.headers.subject == "Zap\u0142a\u0107 faktur\u0119"
+
+
+def test_a_file_name_in_plain_utf_8_keeps_its_direction_marks() -> None:
+    name = f'attachment; filename="faktura-\u017c{RLO}fdp.exe"'
+    part = parsed(raw(From="a@x.test", Content_Disposition=name)).parts[0]
+    assert part.filename is not None and part.filename.startswith("faktura-\u017c")
+    assert part.filename.endswith("fdp.exe") and "bidi_filename" in part.flags
+
+
+def test_a_header_in_another_encoding_does_not_stop_the_scan() -> None:
+    data = "From: \u0418\u0432\u0430\u043d <x@evil.test>\r\nSubject: \u0444\r\n\r\nhi".encode(
+        "cp1251"
+    )
+    assert parsed(data).headers.from_[0].domain == "evil.test"

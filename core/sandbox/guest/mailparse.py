@@ -206,9 +206,17 @@ class _Node(email.message.Message):
         return "application/octet-stream" if deep else str(super().get_content_type())
 
 
+class _Policy(email.policy.Compat32):
+    """Headers in plain UTF-8 (RFC 6532) are read as mail programs show them. Python replaces every
+    such byte, and with them the letters of a brand or a mark that reverses a file name."""
+
+    def header_fetch_parse(self, name: str, value: str) -> str:
+        return value.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
 def _parse(raw: bytes) -> Any:
     try:
-        return BytesParser(_Node, policy=email.policy.compat32).parsebytes(raw)
+        return BytesParser(_Node, policy=_Policy()).parsebytes(raw)
     except _PartsLimit as limit:
         return limit.root
 
