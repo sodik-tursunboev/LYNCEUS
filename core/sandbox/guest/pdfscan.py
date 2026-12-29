@@ -1,13 +1,16 @@
 """PDF triage with qpdf (through pikepdf). Runs inside the sandbox on hostile input.
 
 It reports which active-content and link features exist, never what they would do when opened:
-nothing is rendered, executed, saved or fetched, and stream data is never decoded. A document the
-library cannot read is reported as such (`parse`), not guessed about.
+nothing is rendered, executed, saved or fetched, and of the streams only the contents of the first
+pages are decoded, for the links in their text and within a limit. A document the library cannot
+read is reported as such (`parse`), not guessed about.
 """
 
+import base64
 import io
 import itertools
 import re
+import zlib
 from collections.abc import Iterator
 from typing import Any
 
@@ -21,11 +24,11 @@ def _text(value: Any) -> str:
     return _CONTROL.sub("", str(value)).strip()[:MAX_URI_CHARS]
 
 
-_MAX_NODES = 200  # direct dictionaries and arrays examined inside one object
+_MAX_NODES = 2000  # direct dictionaries and arrays examined inside one object
 _MAX_NEST = 8
 
 
-def _nodes(root: Any, pikepdf: Any) -> Iterator[Any]:
+def _nodes(root: Any, limits: set[str], pikepdf: Any) -> Iterator[Any]:
     """The object plus the direct dictionaries and arrays nested in it (references are not
     followed: every indirect object is visited on its own)."""
     stack = [(root, 0)]
@@ -47,6 +50,8 @@ def _nodes(root: Any, pikepdf: Any) -> Iterator[Any]:
             for c in children
             if isinstance(c, (pikepdf.Dictionary, pikepdf.Array)) and not c.is_indirect
         ]
+    if stack:
+        limits.add("objects")
 
 
 def _object(obj: Any, out: dict[str, Any], uris: dict[str, None], pikepdf: Any) -> None:
@@ -83,8 +88,27 @@ def _object(obj: Any, out: dict[str, Any], uris: dict[str, None], pikepdf: Any) 
 
 _TEXT_PAGES = 30  # pages whose text is read for written-out links
 _TEXT_STREAM = 2 * 1024 * 1024  # a page's stored content stream larger than this is skipped
+_TEXT_EXPANDED = 8 * 1024 * 1024  # all page contents read, once they are unpacked
 _TEXT_CHARS = 200_000  # characters of page text read in all
 _SHOW_TEXT = "Tj TJ ' \""  # the operators that put text on a page
+
+
+def _unpacked_size(stream: Any, cap: int, pikepdf: Any) -> int:
+    """How large a page's content is once unpacked, or more than `cap`: half a megabyte can hold
+    gigabytes, and the PDF library would unpack all of it."""
+    stored = stream.get("/Filter", None)
+    names = [stored] if isinstance(stored, pikepdf.Name) else list(stored or [])
+    data = bytes(stream.read_raw_bytes())
+    for name in map(str, names):
+        if name in ("/ASCII85Decode", "/A85"):
+            data = base64.a85decode(data.strip().removeprefix(b"<~").removesuffix(b"~>"))
+        elif name in ("/ASCIIHexDecode", "/AHx"):
+            data = bytes.fromhex(data.split(b">")[0].decode("ascii"))
+        elif name in ("/FlateDecode", "/Fl"):
+            data = zlib.decompressobj().decompress(data, cap + 1)
+        else:  # LZW, run lengths: rare, and only read where they cannot grow much
+            return cap + 1 if len(data) > 8192 else cap // 8
+    return len(data)
 
 
 def _text_links(pdf: Any, uris: dict[str, None], out: dict[str, Any], pikepdf: Any) -> None:
@@ -94,7 +118,7 @@ def _text_links(pdf: Any, uris: dict[str, None], out: dict[str, Any], pikepdf: A
     read are counted as broken, like objects."""
     import textscan
 
-    chars = 0
+    chars, left = 0, _TEXT_EXPANDED
     text: list[str] = []
     for page in itertools.islice(pdf.pages, _TEXT_PAGES):
         try:
@@ -102,6 +126,11 @@ def _text_links(pdf: Any, uris: dict[str, None], out: dict[str, Any], pikepdf: A
             items = stored if isinstance(stored, pikepdf.Array) else [stored]
             if sum(int(s.get("/Length", 0)) for s in items if s is not None) > _TEXT_STREAM:
                 continue
+            size = sum(_unpacked_size(s, left, pikepdf) for s in items if s is not None)
+            if size > left:
+                out["limits"].add("page_tree")
+                continue
+            left -= size
             for operands, _op in pikepdf.parse_content_stream(page, _SHOW_TEXT):
                 for value in operands:
                     parts = value if isinstance(value, pikepdf.Array) else [value]
@@ -159,7 +188,7 @@ def scan_pdf(data: bytes) -> dict[str, Any]:
             out["limits"].add("objects")
         for obj in itertools.islice(pdf.objects, MAX_PDF_OBJECTS):
             try:
-                for node in _nodes(obj, pikepdf):
+                for node in _nodes(obj, out["limits"], pikepdf):
                     _object(node, out, uris, pikepdf)
             except (MemoryError, RecursionError):
                 raise
@@ -169,7 +198,10 @@ def scan_pdf(data: bytes) -> dict[str, Any]:
             out["pages"] = min(len(pdf.pages), 10_000_000)
         except Exception:  # noqa: BLE001
             out["limits"].add("page_tree")
-        _text_links(pdf, uris, out, pikepdf)
+        try:
+            _text_links(pdf, uris, out, pikepdf)
+        except MemoryError:  # what the objects showed counts all the same
+            out["limits"].add("page_tree")
     out["uris"] = list(uris)
     out["limits"] = sorted(out["limits"])
     return out
