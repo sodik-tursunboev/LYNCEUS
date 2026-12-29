@@ -171,6 +171,11 @@ class Mailbox:
         self._late: dict[str, str] = {}  # those of them met in this poll, by key
         self._failed: dict[str, Exception] = {}  # what failed in this poll, by key
         self._through = 0  # messages finished in this poll
+        self._restored: deque[str] = deque()  # ids to leave alone; filled from another thread
+
+    def leave_alone(self, message_id: str) -> None:
+        """A message you had moved back to the inbox: judged once, and decided by you."""
+        self._restored.append(message_key(message_id))
 
     def poll(self) -> None:
         """One round. Never raises for a Gmail problem: it records it and waits."""
@@ -178,6 +183,8 @@ class Mailbox:
             return
         self.stats.polls += 1
         self._late, self._failed, self._through = {}, {}, 0
+        while self._restored:
+            self.state.mark(self._restored.popleft())
         try:
             if self.state.history_id is None:
                 self._connect()
