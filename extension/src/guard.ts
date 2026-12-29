@@ -130,6 +130,7 @@ export class Guard {
     }
     this.coreDown = false;
     this.badge("ok");
+    if (reply.state === "ERROR") return; // the analysis failed: nothing was judged, so ask again on the next visit
     const entry = await this.remember(url, key, reply);
     if (reply.deeperAfterS !== undefined) this.askAgainLater(tabId, url, key, entry.state, reply.deeperAfterS);
     if (isBad(entry.state)) await this.warn(tabId, url, key, entry.state);
