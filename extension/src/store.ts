@@ -50,6 +50,12 @@ export function isCheckable(url: string): boolean {
   }
 }
 
+/** From the warning page's address: how many history entries behind it belong to the page it warns about. */
+export function entriesBehind(q: URLSearchParams): number {
+  const n = q.get("b") ?? "";
+  return /^[1-9]$/.test(n) ? Number(n) : 0;
+}
+
 export interface Entry {
   state: State;
   score: number | null;

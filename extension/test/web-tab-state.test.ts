@@ -89,3 +89,41 @@ describe("a tab that really left", () => {
     expect(t.browser.tabs.map((x) => new URL(x.url).searchParams.get("s"))).toEqual(["SUSPICIOUS", "MALICIOUS"]);
   });
 });
+
+describe("the way back from the warning page", () => {
+  const behind = (url: string) => new URL(url).searchParams.get("b");
+
+  it("skips the bad page when it had already loaded, and is one step when it had not", async () => {
+    const early = setup(() => said("MALICIOUS"));
+    await early.start(BAD);
+    expect(behind(early.browser.tabs[0]!.url)).toBeNull();
+
+    const late = setup(() => said("MALICIOUS"));
+    await late.commit(BAD);
+    expect(behind(late.browser.tabs[0]!.url)).toBe("1");
+    expect(late.browser.rules[0]?.action.redirect?.extensionPath).not.toContain("&b="); // stopped before the request: nothing of it in the history
+  });
+
+  it("skips a first warning too when a graver one follows", async () => {
+    const t = setup((_u, n) => (n === 1 ? said("SUSPICIOUS", true) : said("MALICIOUS")));
+    await t.commit(BAD);
+    await t.commit(t.browser.tabs[0]!.url);
+    await t.timers[0]!();
+    expect(t.browser.tabs.map((x) => behind(x.url))).toEqual(["1", "2"]);
+  });
+});
+
+it("the second answer about one navigation does not put a second warning in the history", async () => {
+  const waiting: Array<(r: Reply) => void> = [];
+  const t = setup(() => new Promise<Reply>((res) => void waiting.push(res)));
+  const checks = [t.start(BAD), t.commit(BAD)];
+  await vi.waitFor(() => expect(waiting).toHaveLength(2));
+  waiting[0]!(said("MALICIOUS"));
+  await checks[0];
+  await t.commit(t.browser.tabs[0]!.url);
+  waiting[1]!(said("MALICIOUS"));
+  await checks[1];
+  expect(t.browser.tabs).toHaveLength(1);
+  await t.commit(BAD); // opened again from the history: warned again
+  expect(t.browser.tabs).toHaveLength(2);
+});

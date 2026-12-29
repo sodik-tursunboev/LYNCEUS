@@ -1,6 +1,6 @@
 import type { LinkState, NativeLink } from "./native";
 import { AGENT_DOWN, AGENT_SLOW, gravity, isBad, type Reply, type State, type VerdictReply } from "./protocol";
-import { askedForm, isCheckable, keyOf, MAX_SHOWN, Overrides, RuleBook, VerdictCache, type Entry } from "./store";
+import { askedForm, entriesBehind, isCheckable, keyOf, MAX_SHOWN, Overrides, RuleBook, VerdictCache, type Entry } from "./store";
 
 export const MAX_RULES = 500;
 
@@ -25,6 +25,10 @@ export interface NavigationDetails {
 interface Tab {
   shown?: string;
   pending?: string;
+  /** How many entries of the tab's history the shown page takes up: itself, plus our warnings on top of it. */
+  entries?: number;
+  /** The state of our warning page, once it is in the tab or on its way and nothing else has started since. */
+  warned?: string | null;
 }
 
 /** Runs `run` once after `ms`. Tests give it a fake clock. */
@@ -66,10 +70,10 @@ export class Guard {
     if (stray.length > 0) await this.browser.updateSessionRules({ removeRuleIds: stray });
   }
 
-  /** The warning page for a URL, with the verdict carried by key and state only. */
-  warningUrl(url: string, key: string, state: State): string {
+  /** The warning page for a URL, with the verdict carried by key and state only; `behind` history entries lead back to the bad page. */
+  warningUrl(url: string, key: string, state: State, behind = 0): string {
     const shown = url.length <= MAX_SHOWN ? url : askedForm(url);
-    return `${this.browser.getURL("warning.html")}?k=${key}&s=${state}&u=${encodeURIComponent(shown)}`;
+    return `${this.browser.getURL("warning.html")}?k=${key}&s=${state}&u=${encodeURIComponent(shown)}${behind > 0 ? `&b=${behind}` : ""}`;
   }
 
   /** Is this page in the tab, or on its way there? A page cannot shake off its verdict by starting to open another one. */
@@ -81,6 +85,7 @@ export class Guard {
   private track(d: NavigationDetails): void {
     const tab = this.tabs.get(d.tabId) ?? {};
     this.tabs.set(d.tabId, tab);
+    delete tab.warned;
     if (!d.committed) {
       tab.pending = d.url;
       return;
@@ -89,8 +94,10 @@ export class Guard {
     // a page can put content of its own in blob: and about:blank, so the tab still counts as being on that
     // page; our warning page stands for the page it replaced (a graver verdict may still follow)
     if (/^(?:blob|about|data|filesystem):/i.test(d.url)) return;
-    const warned = d.url.startsWith(`${this.browser.getURL("warning.html")}?`) ? new URL(d.url).searchParams.get("u") : null;
-    tab.shown = warned ?? d.url;
+    const warning = d.url.startsWith(`${this.browser.getURL("warning.html")}?`) ? new URL(d.url).searchParams : null;
+    tab.shown = warning?.get("u") ?? d.url;
+    tab.entries = warning ? entriesBehind(warning) + 1 : 1;
+    if (warning) tab.warned = warning.get("s");
   }
 
   /** A navigation ended without a page. Only when the browser gave it up is the old page still there; otherwise the tab shows an error for the new address. */
@@ -168,7 +175,11 @@ export class Guard {
   private async warn(tabId: number, url: string, key: string, state: State): Promise<void> {
     await this.installRule(url, key, state);
     if (this.isOn(tabId, url) && !(await this.overrides.active(key))) {
-      await this.browser.updateTab(tabId, this.warningUrl(url, key, state)).catch(() => undefined);
+      const tab = this.tabs.get(tabId);
+      if (tab?.warned === state) return; // the browser reports a navigation twice: warned already
+      if (tab) tab.warned = state;
+      const behind = tab?.shown === url ? (tab.entries ?? 0) : 0;
+      await this.browser.updateTab(tabId, this.warningUrl(url, key, state, behind)).catch(() => void delete tab?.warned);
     }
   }
 

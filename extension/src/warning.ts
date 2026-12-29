@@ -1,5 +1,5 @@
 import { isBad, STATES, type State } from "./protocol";
-import { keyOf, MAX_SHOWN, RuleBook, VerdictCache, sessionKV, type Entry, type KV } from "./store";
+import { entriesBehind, keyOf, MAX_SHOWN, RuleBook, VerdictCache, sessionKV, type Entry, type KV } from "./store";
 
 /** What the warning page is told by its own address: the verdict key, the state, and the page it stopped. */
 export function readParams(search: string): { key: string; state: State; url: string } | null {
@@ -61,8 +61,10 @@ async function main(): Promise<void> {
   const held = await heldWarning(params, kv);
   if (!held?.exact) for (const id of ["continue", "report"]) document.getElementById(id)?.setAttribute("hidden", "");
   document.getElementById("back")?.addEventListener("click", () => {
-    if (history.length > 1) history.back();
-    else window.close();
+    // past the bad page itself: one step back would open it again when it had already loaded
+    const steps = entriesBehind(new URLSearchParams(location.search)) + 1;
+    if (history.length > steps) history.go(-steps);
+    else void chrome.tabs.getCurrent().then((tab) => (tab?.id === undefined ? window.close() : chrome.tabs.remove(tab.id)));
   });
   if (!held) {
     text("title", "Lynceus holds no warning about this address");
