@@ -55,6 +55,7 @@ MAX_EVAL_SECONDS = 3.0  # wall clock for the whole evaluation
 MAX_EVAL_STRING = 256 * 1024  # one value; a longer one is cut (and reported)
 MAX_EVAL_STRINGS = 400  # recovered strings kept for searching
 MAX_EVAL_ARRAY = 200_000  # elements of one array
+MAX_EVAL_HELD = 32 * 1024 * 1024  # characters in all variables together
 MAX_EVAL_DEPTH = 24  # nested calls
 MAX_EVAL_ROOTS = 40  # entry points run (every procedure nobody calls, plus the auto-run ones)
 MAX_CONTENT_URLS = 50

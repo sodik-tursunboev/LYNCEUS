@@ -25,8 +25,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from limits import (
+    MAX_CONTENT_CHARS,
     MAX_EVAL_ARRAY,
     MAX_EVAL_DEPTH,
+    MAX_EVAL_HELD,
     MAX_EVAL_ROOTS,
     MAX_EVAL_SECONDS,
     MAX_EVAL_STEPS,
@@ -117,28 +119,24 @@ def logical_lines(text: str) -> list[str]:
     return out
 
 
-def _tokenize(line: str) -> list[Tok]:
-    out: list[Tok] = []
-    pos, n = 0, len(line)
+def _statements(line: str) -> list[tuple[list[Tok], str]]:
+    """The statements of a line (":" stands between them): their tokens and their own text."""
+    out: list[tuple[list[Tok], str]] = []
+    toks: list[Tok] = []
+    pos, start, n = 0, 0, len(line)
     while pos < n:
         m = _TOKEN.match(line, pos)
         if not m or m.end() == pos:
             raise ValueError("bad token")
-        pos = m.end()
         kind = m.lastgroup or ""
-        if kind != "ws":
-            out.append((kind, m.group(kind)))
-    return out
-
-
-def _split_statements(toks: list[Tok]) -> list[list[Tok]]:
-    out: list[list[Tok]] = [[]]
-    for t in toks:
-        if t == ("op", ":"):
-            out.append([])
-        else:
-            out[-1].append(t)
-    return [s for s in out if s]
+        if m.group(kind) == ":":
+            out.append((toks, line[start:pos]))
+            toks, start = [], m.end()
+        elif kind != "ws":
+            toks.append((kind, m.group(kind)))
+        pos = m.end()
+    out.append((toks, line[start:]))
+    return [s for s in out if s[0]]
 
 
 def _number(text: str) -> int | float:
@@ -287,7 +285,12 @@ class _Proc:
     is_function: bool
     body: list[Node] = field(default_factory=list)
     ids: set[str] = field(default_factory=set)  # every word used inside (for the call graph)
-    text: str = ""  # the cleaned source lines of this procedure
+    lines: list[str] = field(default_factory=list)  # the cleaned source of this procedure
+    also: list["_Proc"] = field(default_factory=list)  # others of this name: "#If 0" can hold one
+
+    @property
+    def text(self) -> str:
+        return "\n".join(line for p in (self, *self.also) for line in p.lines)
 
 
 def _lead(toks: list[Tok]) -> tuple[str, list[Tok]]:
@@ -303,6 +306,12 @@ def _lead(toks: list[Tok]) -> tuple[str, list[Tok]]:
     return word, rest[1:]
 
 
+_PROC = ("sub", "function", "property")
+_PROC_END = ("end sub", "end function", "end property")
+_BLOCKS = ("if", "for", "while", "do", "select", "with")
+_MAX_NESTED = 64
+
+
 class Program:
     def __init__(self, text: str) -> None:
         self.procs: dict[str, _Proc] = {}
@@ -312,19 +321,21 @@ class Program:
         self.lines: list[tuple[str, list[Tok], str]] = []
         for raw in logical_lines(text):
             try:
-                statements = _split_statements(_tokenize(raw))
+                statements = _statements(raw)
             except ValueError:
                 continue
-            for s in statements:
+            for s, own in statements:
                 for kind, val in s:
                     if kind == "str":
                         self.literals.add(val[1:-1].replace('""', '"'))
                 kw, rest = _lead(s)
-                self.lines.append((kw, rest if kw else s, raw))
+                self.lines.append((kw, rest if kw else s, own))
                 if kw and rest and rest[0] == ("op", "=") and kw not in _KEYWORDS:
                     self.assigned.add(kw.rstrip("$%#!@"))
                 elif kw in ("dim", "static", "const", "redim", "for", "set", "let"):
                     self.assigned |= {_bare(v) for k, v in rest if k == "id"}
+        self.end = len(self.lines)  # where the procedure that is being read ends
+        self.nested = 0  # blocks open around the line that is being read
         self._top()
 
     # -- structure
@@ -333,12 +344,12 @@ class Program:
         while i < n:
             kw, toks, raw = self.lines[i]
             i += 1
-            if kw in ("sub", "function", "property"):
+            if kw in _PROC:
                 i = self._proc(kw, toks, i)
             elif kw in ("type", "enum"):
-                while i < n and self.lines[i][0] not in ("end type", "end enum"):
+                while i < n and self.lines[i][0] not in ("end type", "end enum", *_PROC):
                     i += 1
-                i += 1
+                i += i < n and self.lines[i][0] not in _PROC
             else:
                 node = self._simple_safe(kw, toks)
                 if node is not None:
@@ -371,21 +382,36 @@ class Program:
                     expect_name = False
         except (IndexError, ValueError):
             params, name = [], ""
-        start = i
-        body, i = self._block(i, {"end sub", "end function", "end property"})
+        # its end is looked up first, so a block left open inside (a compiler never reads what is
+        # behind "#If 0") cannot swallow the procedures after it
+        end, n = i, len(self.lines)
+        while end < n and self.lines[end][0] not in (*_PROC, *_PROC_END):
+            end += 1
+        self.end = end
+        body, _ = self._block(i, set())
+        self.end = n
         if name:
-            proc = _Proc(name, params, kw != "sub", body)
-            lines = self.lines[start:i]
-            proc.text = "\n".join(raw for _, _, raw in lines)
+            lines = self.lines[i:end]
+            proc = _Proc(name, params, kw != "sub", body, lines=[own for _, _, own in lines])
             proc.ids = {_bare(v) for _, t, _ in lines for k, v in t if k == "id"}
             proc.ids |= {_bare(kw) for kw, _, _ in lines if kw}  # a call that starts a statement
-            if name not in self.procs or kw == "function" or not self.procs[name].is_function:
-                self.procs[name] = proc
-        return i + 1
+            first = self.procs.setdefault(name, proc)
+            if first is not proc and kw != "property":
+                first.also.append(proc)
+                first.ids |= proc.ids
+                first.is_function |= proc.is_function
+        return end + (end < n and self.lines[end][0] in _PROC_END)
 
     def _block(self, i: int, stops: set[str]) -> tuple[list[Node], int]:
+        self.nested += 1
+        try:
+            return self._read_block(i, stops)
+        finally:
+            self.nested -= 1
+
+    def _read_block(self, i: int, stops: set[str]) -> tuple[list[Node], int]:
         out: list[Node] = []
-        n = len(self.lines)
+        n = self.end
         while i < n:
             kw, toks, _raw = self.lines[i]
             if kw in stops:
@@ -393,7 +419,9 @@ class Program:
             i += 1
             node: Node | None
             try:
-                if kw == "if":
+                if self.nested > _MAX_NESTED:  # deeper than VBA allows: read on without the blocks
+                    node = self._simple_safe(kw, toks) if kw not in _BLOCKS else None
+                elif kw == "if":
                     node, i = self._if(toks, i)
                 elif kw == "for":
                     node, i = self._for(toks, i)
@@ -412,7 +440,7 @@ class Program:
                     node = ("block", body)
                 else:
                     node = self._simple_safe(kw, toks)
-            except (ValueError, IndexError):
+            except (ValueError, IndexError, RecursionError):
                 node = None
             if node is not None:
                 out.append(node)
@@ -443,7 +471,7 @@ class Program:
         else_body: list[Node] = []
         body, i = self._block(i, {"elseif", "else", "end if"})
         branches.append((cond, body))
-        while i < len(self.lines):
+        while i < self.end:
             kw, rest, _raw = self.lines[i]
             i += 1
             if kw == "elseif":
@@ -484,7 +512,7 @@ class Program:
     def _do(self, toks: list[Tok], i: int) -> tuple[Node, int]:
         pre = _cond_clause(toks)
         body, i = self._block(i, {"loop"})
-        post = _cond_clause(self.lines[i][1]) if i < len(self.lines) else None
+        post = _cond_clause(self.lines[i][1]) if i < self.end else None
         return ("do", pre, post, body), i + 1
 
     def _select(self, toks: list[Tok], i: int) -> tuple[Node, int]:
@@ -493,7 +521,7 @@ class Program:
             p.i += 1
         subject = p.expr()
         cases: list[tuple[list[Node] | None, list[Node]]] = []
-        while i < len(self.lines):
+        while i < self.end:
             kw, rest, _raw = self.lines[i]
             i += 1
             if kw == "end select":
@@ -513,7 +541,7 @@ class Program:
     def _simple_safe(self, kw: str, toks: list[Tok]) -> Node | None:
         try:
             return self._simple(kw, toks)
-        except (ValueError, IndexError):
+        except (ValueError, IndexError, RecursionError):  # a statement it cannot read is skipped
             return None
 
     def _stmt(self, toks: list[Tok]) -> Node | None:
@@ -638,8 +666,14 @@ def _text(v: Any) -> Any:
 
 
 _NUM_PREFIX = re.compile(
-    r"^\s*(&[Hh][0-9A-Fa-f]+|&[Oo][0-7]+|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"^\s*(&[Hh][0-9A-Fa-f]+|&[Oo][0-7]+|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
 )
+
+
+def _bounded(n: Any) -> Any:
+    """A number as VBA could hold it: past 64 bits it is a Double, and past that an overflow (an
+    OverflowError). Python's whole numbers would grow until squaring one takes minutes."""
+    return float(n) if isinstance(n, int) and abs(n) >= 1 << 63 else n
 
 
 def _val(s: str) -> int | float:
@@ -717,8 +751,23 @@ def _split(s: Any, d: Any = " ", *_: Any) -> list[Any]:
 
 
 def _replace(s: Any, a: Any, b: Any, *_: Any) -> str:
-    old = _text(a)
-    return str(_text(s).replace(old, _text(b)) if old else _text(s))
+    text, old, new = _text(s), _text(a), _text(b)
+    if not old:
+        return str(text)
+    grows = len(new) - len(old)
+    most = (MAX_EVAL_STRING - len(text)) // grows if grows > 0 else -1  # stays under the limit
+    return str(text.replace(old, new, most))
+
+
+def _join(a: Any, d: Any = " ", *_: Any) -> str:
+    parts, delim = [_text(x) for x in a], _text(d)
+    size = 0
+    for n, part in enumerate(parts):
+        size += len(part) + len(delim)
+        if size > MAX_EVAL_STRING:
+            parts = parts[: n + 1]
+            break
+    return _clip(delim.join(parts))
 
 
 def _string(n: Any, c: Any) -> str:
@@ -741,7 +790,7 @@ _BUILTINS: dict[str, Callable[..., Any]] = {
     "replace": _replace, "strreverse": lambda s: _text(s)[::-1],
     "space": lambda n: " " * min(max(_int(n), 0), MAX_EVAL_STRING),
     "string": _string, "instr": _instr,
-    "split": _split, "join": lambda a, d=" ": _text(d).join(_text(x) for x in a),
+    "split": _split, "join": _join,
     "ubound": lambda a, *_: len(a) - 1, "lbound": lambda a, *_: 0,
     "hex": lambda n: format(_int(n) & 0xFFFFFFFF, "X") if _int(n) < 0 else format(_int(n), "X"),
     "oct": lambda n: format(_int(n), "o"),
@@ -750,7 +799,7 @@ _BUILTINS: dict[str, Callable[..., Any]] = {
     "val": lambda s: _val(_text(s)), "abs": lambda v: abs(_numeric(v)),
     "int": lambda v: math.floor(_numeric(v)), "fix": lambda v: math.trunc(_numeric(v)),
     "sgn": lambda v: (_numeric(v) > 0) - (_numeric(v) < 0),
-    "round": lambda v, d=0: round(_numeric(v), _int(d)),
+    "round": lambda v, d=0: round(_numeric(v), min(max(_int(d), 0), 22)),
     "strconv": lambda s, *_: _text(s),
     "str": lambda v: (" " if _numeric(v) >= 0 else "") + _text(v),
     "isnumeric": lambda v: isinstance(v, (int, float))
@@ -775,16 +824,31 @@ class EvalResult:
     by_root: dict[str, list[str]] = field(default_factory=dict)  # strings built under each entry
 
 
+# What VBA would call a run-time error (a value that is not known has none of a text's methods), or
+# more nesting or memory than there is: it costs this one expression or statement, not the rest.
+_FAILS = (
+    ValueError, TypeError, ArithmeticError, LookupError, AttributeError, RecursionError,
+    MemoryError,
+)  # fmt: skip
+
+
+def _size(v: Any) -> int:
+    return len(v) if isinstance(v, str) else 8 * len(v) if isinstance(v, list) else 0
+
+
 class _Run:
     def __init__(self, prog: Program) -> None:
         self.prog = prog
         self.g: dict[str, Any] = {}
         self.out: list[str] = []
-        self.seen: set[str] = set()
+        self.seen: set[int] = set()  # hashes of the strings: they can be long
         self.steps = 0
         self.limit = MAX_EVAL_STEPS
         self.depth = 0
         self.truncated = False
+        self.kept = 0  # characters in `out`
+        self.share(last=False)
+        self.held = 0  # characters in the variables of all open calls, about
         self.deadline = time.monotonic() + MAX_EVAL_SECONDS
 
     # -- bookkeeping
@@ -795,17 +859,34 @@ class _Run:
         if self.steps & 255 == 0 and time.monotonic() > self.deadline:
             raise _Stop
 
+    def hold(self, new: Any, old: Any = None) -> None:
+        self.held += _size(new) - _size(old)
+        if self.held > MAX_EVAL_HELD:
+            raise _Stop
+
     def capture(self, v: Any) -> None:
         """Remember a string the macro built (not one it already contains verbatim)."""
         if (
             isinstance(v, str)
             and len(v) >= 4
             and v not in self.prog.literals
-            and v not in self.seen
-            and len(self.out) < MAX_EVAL_STRINGS
+            and hash(v) not in self.seen
         ):
-            self.seen.add(v)
+            self.seen.add(hash(v))
             self.out.append(v[:_KEEP])
+            self.kept += len(self.out[-1])
+            while len(self.out) > self.most or self.kept > self.most_chars:
+                # full: an entry point keeps its first strings and its latest ones
+                self.truncated = True
+                drop = self.mark + (len(self.out) - 1 - self.mark) // 4
+                self.kept -= len(self.out.pop(drop))
+
+    def share(self, last: bool) -> None:
+        """Start an entry point: it may fill half of the room that is left, the last one all."""
+        self.mark = len(self.out)
+        strings, chars = MAX_EVAL_STRINGS - self.mark, MAX_CONTENT_CHARS - self.kept
+        self.most = self.mark + (strings if last else max(strings // 2, 1))
+        self.most_chars = self.kept + (chars if last else chars // 2)
 
     def capture_final(self, frame: dict[str, Any]) -> None:
         """The final value of every variable (not every step on the way to it)."""
@@ -825,10 +906,9 @@ class _Run:
         return None if name in self.prog.assigned else OPAQUE
 
     def assign(self, name: str, value: Any, frame: dict[str, Any]) -> None:
-        if name in frame or name not in self.g:
-            frame[name] = value
-        else:
-            self.g[name] = value
+        where = frame if name in frame or name not in self.g else self.g
+        self.hold(value, where.get(name))
+        where[name] = value
 
     def ev(self, node: Node, frame: dict[str, Any]) -> Any:
         self.step()
@@ -839,7 +919,7 @@ class _Run:
             if kind == "name":
                 return self.lookup(node[1], frame)
             if kind == "bin":
-                return self.binary(node[1], self.ev(node[2], frame), self.ev(node[3], frame))
+                return self.chain(node, frame)
             if kind == "un":
                 v = self.ev(node[2], frame)
                 if v is OPAQUE:
@@ -853,9 +933,30 @@ class _Run:
             if kind == "member":
                 self.ev(node[1], frame)
                 return OPAQUE
-        except (ValueError, TypeError, ZeroDivisionError, OverflowError, IndexError, KeyError):
+        except _FAILS as e:
+            self.gave_up(e)
             return OPAQUE
         return OPAQUE
+
+    def gave_up(self, e: BaseException) -> None:
+        self.truncated |= isinstance(e, (RecursionError, MemoryError))
+
+    def chain(self, node: Node, frame: dict[str, Any]) -> Any:
+        """a & b & c ...: thousands of terms are ordinary in obfuscated code, so this is a loop."""
+        links = []
+        while node[0] == "bin":
+            links.append(node)
+            node = node[2]
+        value = self.ev(node, frame)
+        for link in reversed(links):
+            self.step()
+            right = self.ev(link[3], frame)
+            try:
+                value = _bounded(self.binary(link[1], value, right))
+            except _FAILS as e:
+                self.gave_up(e)
+                value = OPAQUE
+        return value
 
     def binary(self, op: str, a: Any, b: Any) -> Any:
         if op == "&":
@@ -913,8 +1014,9 @@ class _Run:
             if name in _BUILTINS:
                 if name != "array" and any(v is OPAQUE for v in vals):
                     return OPAQUE
-                result = _BUILTINS[name](*vals)
-                return result if name != "array" or len(result) <= MAX_EVAL_ARRAY else OPAQUE
+                result = _bounded(_BUILTINS[name](*vals))
+                too_long = isinstance(result, list) and len(result) > MAX_EVAL_ARRAY
+                return OPAQUE if too_long else result
             for (
                 v
             ) in vals:  # an unknown call (Shell, CreateObject, ...): never performed, only noted
@@ -926,16 +1028,26 @@ class _Run:
         return OPAQUE
 
     def invoke(self, name: str, args: list[Any]) -> Any:
-        proc = self.prog.procs[name]
+        first = self.prog.procs[name]
         if self.depth >= MAX_EVAL_DEPTH:
             return OPAQUE
+        result = None
+        for proc in (first, *first.also):  # which one a compiler would take is not known here
+            self.step()
+            value = self.run_proc(proc, args)
+            result = value if value is not None else result
+        return result
+
+    def run_proc(self, proc: _Proc, args: list[Any]) -> Any:
         frame: dict[str, Any] = {
             p: (args[i] if i < len(args) else None) for i, p in enumerate(proc.params)
         }
         if proc.is_function:
-            frame[name] = None
+            frame[proc.name] = None
         self.depth += 1
         try:
+            for v in frame.values():
+                self.hold(v)
             self.exec_block(proc.body, frame)
         except _Exit as e:
             if e.kind not in ("sub", "function", "property"):
@@ -943,7 +1055,8 @@ class _Run:
         finally:
             self.depth -= 1
             self.capture_final(frame)
-        return frame.get(name) if proc.is_function else None
+            self.held -= sum(map(_size, frame.values()))
+        return frame.get(proc.name) if proc.is_function else None
 
     # -- statements
     def exec_block(self, block: list[Node], frame: dict[str, Any]) -> None:
@@ -951,8 +1064,8 @@ class _Run:
             self.step()
             try:
                 self.exec_node(node, frame)
-            except (ValueError, TypeError, ZeroDivisionError, OverflowError, IndexError, KeyError):
-                continue  # what VBA would call a run-time error: this statement does nothing
+            except _FAILS as e:  # this statement does nothing
+                self.gave_up(e)
 
     def loop_body(self, body: list[Node], frame: dict[str, Any], kind: str) -> bool:
         """Run a loop body once; False when it ended with Exit For / Exit Do."""
@@ -975,6 +1088,7 @@ class _Run:
                 arr = frame.get(target[1][1], self.g.get(target[1][1]))
                 idx = self.ev(target[2][0], frame)
                 if isinstance(arr, list) and idx is not OPAQUE and 0 <= _int(idx) < len(arr):
+                    self.hold(value, arr[_int(idx)])
                     arr[_int(idx)] = value
                 self.capture(value)
             else:
@@ -985,7 +1099,9 @@ class _Run:
             for name, dims in node[1]:
                 if dims:
                     size = _int(self.ev(dims[-1], frame))
-                    frame[name] = [None] * (size + 1) if 0 <= size < MAX_EVAL_ARRAY else OPAQUE
+                    room = [None] * (size + 1) if 0 <= size < MAX_EVAL_ARRAY else OPAQUE
+                    self.hold(room, frame.get(name))
+                    frame[name] = room
                 else:
                     frame.setdefault(name, None)
         elif kind == "redim":
@@ -999,7 +1115,9 @@ class _Run:
                     self.assign(name, new, frame)
         elif kind == "const":
             for name, e in node[1]:
-                frame[name] = self.ev(e, frame)
+                value = self.ev(e, frame)
+                self.hold(value, frame.get(name))
+                frame[name] = value
         elif kind == "if":
             self.exec_if(node, frame)
         elif kind == "for":
@@ -1125,26 +1243,35 @@ def run(prog: Program) -> EvalResult:
     total = 0
     try:
         state.limit = per_entry
-        for node in prog.init:  # module-level Dim / Const
-            state.exec_node(node, state.g)
+        state.exec_block(prog.init, state.g)  # module-level Dim / Const
     except (_Stop, _Exit):
         state.truncated = True
     total += state.steps
     by_root: dict[str, list[str]] = {}
+    until = state.deadline
     for name in roots:
         state.steps, state.limit, state.depth = 0, per_entry, 0
-        if time.monotonic() > state.deadline:
+        now = time.monotonic()
+        if now > until:
             state.truncated = True
             break
-        mark = len(state.out)
+        # one entry point takes at most half of the time that is left, the last one all of it
+        state.deadline = until if name == roots[-1] else now + (until - now) / 2
+        state.share(last=name == roots[-1])
+        if state.held > MAX_EVAL_HELD // 2:  # what an earlier one left behind starves no other
+            state.capture_final(state.g)
+            state.g.clear()
+        state.held = sum(map(_size, state.g.values()))
+        proc = prog.procs[name]
         try:
-            state.invoke(name, [OPAQUE] * len(prog.procs[name].params))
+            state.invoke(name, [OPAQUE] * max(len(p.params) for p in (proc, *proc.also)))
         except _Stop:
             state.truncated = True
         except _Exit:
             pass
-        by_root[name] = state.out[mark:]
+        by_root[name] = state.out[state.mark :]
         total += state.steps
+    state.share(last=True)
     state.capture_final(state.g)
     return EvalResult(state.out, state.truncated, total, len(roots), by_root)
 
