@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Protocol
 
 from core.contracts import VerdictState
-from core.email.engine import EmailAnalysis, unscored
+from core.email.engine import EmailAnalysis, EmailReport, unscored
 from core.mailbox.gmail import GmailError, HistoryPage, ListPage
 
 log = logging.getLogger(__name__)
@@ -46,6 +46,21 @@ class MailSource(Protocol):
 
 def message_key(message_id: str) -> str:
     return hashlib.sha256(message_id.encode()).hexdigest()
+
+
+def unfinished(report: EmailReport) -> str | None:
+    """Why a message was not examined to the end, as a reason code, or None. A sender can bring any
+    of these about (nesting, size, padding, a file that breaks its parser), so none is left out.
+    Attachments past the per-message count and formats nothing here opens are the report's own
+    words, not a failure."""
+    if report.reason is not None:
+        return None if report.reason == "empty" else report.reason
+    if report.summary is not None and report.summary.limits_hit:
+        return "scan_limits"
+    for f in report.files:
+        if f.status not in ("ok", "skipped", "unsupported"):
+            return f"attachment_{f.status}"
+    return "error" if report.verdict.state is VerdictState.ERROR else None
 
 
 @dataclass
@@ -365,9 +380,10 @@ class Mailbox:
         self.state.save()
         self._through += 1
         self.stats.analysed += 1
-        reason = analysis.report.reason
-        if verdict.state is VerdictState.ERROR or (reason or "").startswith("parser_"):
-            self._not_analysed(reason or "error")
+        if verdict.state in (VerdictState.ERROR, VerdictState.UNKNOWN) and (
+            reason := unfinished(analysis.report)
+        ):
+            self._not_analysed(reason)
         if verdict.state in (VerdictState.MALICIOUS, VerdictState.SUSPICIOUS):
             self.stats.flagged.append(
                 {
