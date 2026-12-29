@@ -21,7 +21,9 @@ from limits import (
     MAX_LINK_TEXT,
     MAX_LINK_URL,
     MAX_LINKS,
+    MAX_OPEN_LINKS,
     MAX_SCRIPT_CHARS,
+    MAX_TAG_WORK,
     MAX_TAGS,
 )
 
@@ -98,7 +100,6 @@ def style_hides(style: str) -> bool:
 
 
 _SIMPLE = re.compile(r"^([a-z][a-z0-9-]*)?(?:([.#])(-?[a-z_][a-z0-9_-]*))?$")
-_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 _HIDING_PROPS = frozenset(
     {
         "display", "visibility", "opacity", "font-size", "width", "height", "max-width",
@@ -108,6 +109,19 @@ _HIDING_PROPS = frozenset(
 )  # fmt: skip
 MAX_CSS = 200_000  # characters of <style> read per HTML part
 MAX_RULES = 2_000
+
+
+def _no_comments(css: str) -> str:
+    """One pass, whatever is in it. A comment that never ends runs to the end, as in CSS."""
+    out: list[str] = []
+    at = 0
+    while (start := css.find("/*", at)) >= 0:
+        out.append(css[at:start])
+        end = css.find("*/", start + 2)
+        if end < 0:
+            return "".join(out)
+        at = end + 2
+    return "".join([*out, css[at:]])
 
 
 def _blocks(css: str) -> tuple[list[tuple[str, str]], set[str]]:
@@ -149,7 +163,7 @@ class StyleSheet:
         self.css_len = 0
 
     def add(self, css: str) -> None:
-        css = _COMMENT.sub("", css[: max(0, MAX_CSS - self.css_len)].lower())
+        css = _no_comments(css[: max(0, MAX_CSS - self.css_len)].lower())
         self.css_len += len(css)
         top, in_at = _blocks(css)
         for head, body in top:
@@ -182,20 +196,21 @@ class StyleSheet:
         keys = [f"<{tag}", *(f".{c}" for c in attrs.get("class", "").lower().split()[:50])]
         if attrs.get("id"):
             keys.append(f"#{attrs['id'].lower()}")
-        found = [
-            (spec, order, props)
-            for k in keys
-            for qualifier, (spec, order, props) in self.by_key.get(k, {}).items()
-            if qualifier in (None, tag)
-        ]
+        rules = (self.by_key.get(k, {}) for k in dict.fromkeys(keys))
+        found = [r[q] for r in rules for q in (None, tag) if q in r]
         found.sort(key=lambda r: (r[0], r[1]))
         return [";".join(f"{k}:{v}" for k, v in props.items()) for *_, props in found]
+
+
+class _Enough(Exception):  # noqa: N818  (not an error: a limit was reached)
+    """Stop reading this page."""
 
 
 class Budget:
     """Shared across all HTML parts of one message."""
 
     def __init__(self) -> None:
+        self.work = 0  # tags read in all parts, a costly one counted more than once
         self.links: list[dict[str, Any]] = []
         self.link_bytes = 0
         self.hit: set[str] = set()
@@ -242,6 +257,7 @@ class Scanner(HTMLParser):
         )  # depth > 0: inside a conditional comment
         self.sheet = sheet if sheet is not None else StyleSheet()  # one per HTML part
         self.stack: list[tuple[str, bool, dict[str, Any] | None]] = []
+        self.open: dict[str, int] = {}  # how many of each tag are on the stack
         self.anchors: list[dict[str, Any]] = []
         self.tags = 0
         self.skip = 0
@@ -275,6 +291,8 @@ class Scanner(HTMLParser):
         try:
             nested.feed(inner)
             nested.close()
+        except _Enough:
+            pass
         except Exception:  # noqa: BLE001  (a hostile comment must not abort the message)
             self.b.hit.add("html_error")
         nested.finish()
@@ -287,10 +305,11 @@ class Scanner(HTMLParser):
         if self.stopped:
             return
         self.tags += 1
-        if self.tags > MAX_TAGS:
+        self.b.work += 1 + len(attrs) // 5
+        if self.tags > MAX_TAGS or self.b.work > MAX_TAG_WORK:
             self.b.hit.add("html_tags")
             self.stopped = True
-            return
+            raise _Enough
         a: dict[str, str] = {}
         for (
             k,
@@ -301,6 +320,7 @@ class Scanner(HTMLParser):
             *self.sheet.declarations(tag, a),
             a.get("style", ""),
         ]  # inline style last: it wins
+        self.b.work += len(cascade) // 5
         hidden = self.hidden or "hidden" in a or style_hides(";".join(cascade))
         anchor: dict[str, Any] | None = None
         href = a.get("href") or a.get("xlink:href", "")
@@ -314,8 +334,10 @@ class Scanner(HTMLParser):
                 self.b.stats["data_downloads"] += 1
             rec = self._add("area" if tag == "area" else "a", href, flags)
             if rec is not None:
-                anchor = {"rec": rec, "text": [], "has_image": False}
+                anchor = {"rec": rec, "text": [], "size": 0, "has_image": False}
                 self.anchors.append(anchor)
+                if len(self.anchors) > MAX_OPEN_LINKS:
+                    self._finish(self.anchors[0])
         elif tag == "form":
             self.b.stats["forms"] += 1
             if a.get("action"):
@@ -358,15 +380,17 @@ class Scanner(HTMLParser):
         if tag not in _VOID:
             if len(self.stack) < MAX_HTML_DEPTH:
                 self.stack.append((tag, hidden, anchor))
+                self.open[tag] = self.open.get(tag, 0) + 1
             else:
                 self.b.hit.add("html_depth")
 
     def handle_endtag(self, tag: str) -> None:
         if self.stopped or tag in _VOID:
             return
-        for i in range(len(self.stack) - 1, -1, -1):
+        for i in range(len(self.stack) - 1, -1, -1) if self.open.get(tag) else ():
             if self.stack[i][0] == tag:
-                for _t, _h, anchor in self.stack[i:]:
+                for name, _h, anchor in self.stack[i:]:
+                    self.open[name] -= 1
                     if anchor is not None:
                         self._finish(anchor)
                 del self.stack[i:]
@@ -396,8 +420,9 @@ class Scanner(HTMLParser):
         if self.stopped or self.skip or not data.strip():
             return
         for anchor in self.anchors:
-            if sum(len(t) for t in anchor["text"]) < MAX_LINK_TEXT * 2:
+            if anchor["size"] < MAX_LINK_TEXT * 2:
                 anchor["text"].append(data)
+                anchor["size"] += len(data)
         if not self.hidden:
             self.b.add_text(" ".join(data.split()))
 
@@ -427,14 +452,18 @@ class Scanner(HTMLParser):
                 stats[key] = min(stats[key] + len(pattern.findall(text)), _COUNT_CAP)
 
 
+# Each pattern reads a tag once: no two blank runs side by side, no run that crosses a "<".
 _SVG_ACTIVE = (
-    ("script", re.compile(r"<script\b", re.I)),
-    ("event_handler", re.compile(r"<[^>]*\son[a-z]{3,30}\s*=", re.I)),
-    ("foreign_object", re.compile(r"<foreignobject\b", re.I)),
-    ("embedded_form", re.compile(r"<(?:form|input|iframe|embed|object|textarea)\b", re.I)),
-    ("javascript_link", re.compile(r"(?:href|src|action)\s*=\s*['\"]?\s*javascript:", re.I)),
+    ("script", re.compile(r"<(?:[\w.-]{1,40}:)?script\b", re.I)),
+    ("event_handler", re.compile(
+        r"<[^<>]*\son[a-z]{3,30}\s*=|\son[a-z]{3,30}\s*=\s*['\"]", re.I)),
+    ("foreign_object", re.compile(r"<(?:[\w.-]{1,40}:)?foreignobject\b", re.I)),
+    ("embedded_form", re.compile(
+        r"<(?:[\w.-]{1,40}:)?(?:form|input|iframe|embed|object|textarea)\b", re.I)),
+    ("javascript_link", re.compile(r"(?:href|src|action)\s*=\s*(?:['\"]\s*)?javascript:", re.I)),
     ("data_html_link", re.compile(
-        r"(?:href|src)\s*=\s*['\"]?\s*data:\s*(?:text/html|application/xhtml|image/svg)", re.I)),
+        r"(?:href|src)\s*=\s*(?:['\"]\s*)?data:\s*(?:text/html|application/xhtml|image/svg)",
+        re.I)),
 )  # fmt: skip
 
 
@@ -444,7 +473,7 @@ def svg_active(text: str) -> list[str]:
     these. Entities are decoded first, so `&#106;avascript:` is still seen."""
     import html as entities
 
-    text = entities.unescape(text[: MAX_SCRIPT_CHARS * 2])
+    text = entities.unescape(text)
     return [name for name, pattern in _SVG_ACTIVE if pattern.search(text)]
 
 
@@ -454,6 +483,8 @@ def scan_html(html: str, part: str, budget: Budget) -> None:
     try:
         scanner.feed(html)
         scanner.close()
+    except _Enough:
+        pass
     except Exception:  # noqa: BLE001  (a hostile document must not abort the whole message)
         budget.hit.add("html_error")
     scanner.finish()

@@ -6,11 +6,12 @@ the walk is iterative so a deeply nested message cannot exhaust the stack.
 """
 
 import codecs
-import email
+import email.message
 import email.policy
 import hashlib
 import re
 from email.header import decode_header, make_header
+from email.parser import BytesParser
 from email.utils import getaddresses
 from typing import Any
 
@@ -168,6 +169,26 @@ def _message_headers(msg: Any, hit: set[str]) -> dict[str, Any]:
     }
 
 
+class _Node(email.message.Message):
+    """A part that knows how deep it sits. Below MAX_DEPTH it is one block of bytes to the parser:
+    reading every line against hundreds of open boundaries takes minutes, and running out of stack
+    would lose the whole message, the parts above included."""
+
+    depth = 0
+
+    def attach(self, payload: Any) -> None:
+        payload.depth = self.depth + 1
+        super().attach(payload)
+
+    def get_content_type(self) -> str:
+        deep = self.depth > MAX_DEPTH
+        return "application/octet-stream" if deep else str(super().get_content_type())
+
+
+def _parse(raw: bytes) -> Any:
+    return BytesParser(_Node, policy=email.policy.compat32).parsebytes(raw)
+
+
 _PATH = re.compile(r"^1(?:\.[1-9][0-9]{0,3}){0,20}$")
 
 
@@ -175,7 +196,7 @@ def part_bytes(raw: bytes, path: str) -> bytes | None:
     """The decoded bytes of one leaf part, addressed by the paths `scan` reports (None: no such)."""
     if not _PATH.match(path):
         return None
-    node: Any = email.message_from_bytes(raw, policy=email.policy.compat32)
+    node: Any = _parse(raw)
     for index in (int(i) for i in path.split(".")[1:]):
         children = node.get_payload()
         if not node.is_multipart() or not isinstance(children, list) or index > len(children):
@@ -194,7 +215,7 @@ def scan(raw: bytes) -> dict[str, Any]:
     hit: set[str] = set()
     defects: set[str] = set()
     try:
-        msg = email.message_from_bytes(raw, policy=email.policy.compat32)
+        msg = _parse(raw)
     except RecursionError:
         return {"error": "mime_too_deep"}
     budget = htmlscan.Budget()
