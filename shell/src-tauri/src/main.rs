@@ -99,7 +99,7 @@ fn console_link(agent: &PathBuf) -> Result<(String, u16), String> {
         .output()
         .map_err(|e| format!("could not run the agent: {e}"))?;
     if !out.status.success() {
-        return Err("the agent could not build the console address (see agent.log)".into());
+        return Err("the agent got no sign-in link from the core".into());
     }
     let link = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let port = check_link(&link)?;
@@ -155,19 +155,28 @@ fn say(window: &WebviewWindow, text: &str, problem: bool) {
 fn launch(window: WebviewWindow) {
     let result = (|| -> Result<String, String> {
         let agent = agent_exe()?;
-        let (link, port) = console_link(&agent)?;
-        if !healthy(port) {
-            say(&window, "Starting Lynceus\u{2026}", false);
-            start_agent(&agent)?;
-            let deadline = Instant::now() + START_WAIT;
-            while !healthy(port) {
-                if Instant::now() > deadline {
-                    return Err("The Lynceus core did not answer within a minute. Look at agent.log and core.log in %LOCALAPPDATA%\\Lynceus.".into());
+        let ready = || match console_link(&agent)? {
+            (link, port) if healthy(port) => Ok(link),
+            _ => Err("the Lynceus core did not answer".to_string()),
+        };
+        if let Ok(link) = ready() {
+            return Ok(link);
+        }
+        // The code in the link comes from the running core and lasts a minute, so with the core down there is no
+        // link at all: start the agent first, then ask again until there is one.
+        say(&window, "Starting Lynceus\u{2026}", false);
+        start_agent(&agent)?;
+        let deadline = Instant::now() + START_WAIT;
+        loop {
+            thread::sleep(Duration::from_secs(2));
+            match ready() {
+                Ok(link) => return Ok(link),
+                Err(e) if Instant::now() > deadline => {
+                    return Err(format!("Not ready after a minute: {e}. Look at agent.log and core.log in %LOCALAPPDATA%\\Lynceus."));
                 }
-                thread::sleep(Duration::from_millis(500));
+                Err(_) => {}
             }
         }
-        Ok(link)
     })();
     match result {
         // the link was checked: only [A-Za-z0-9:/#._+=-] can be in it, so it is safe inside quotes
