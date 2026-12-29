@@ -2,9 +2,9 @@
 
 When a threat feed is updated, what it ADDED (core/intel/feeds.py, `on_new`) is matched to the links
 this computer stored in the last 30 days: pages that were analysed (`artifacts`) and links inside
-messages and files (`extracted_urls`). Matching uses hashes only: the SHA-256 of the exact address,
-and the keyed host hash (ADR-007) where the feed lists the host of some address. Nothing keeps URL
-text, and nothing here asks anyone anything.
+messages and files (`extracted_urls`). Matching uses keyed hashes only (ADR-007): of the exact
+address, and of the host where the feed lists the host of some address. Nothing keeps URL text, and
+nothing here asks anyone anything.
 
 For each new match one `retro_alerts` row is written (unique on reference and feed, so a rerun adds
 nothing) and one audit line. The row points at the verdict the link got when it was first seen; that
@@ -94,12 +94,13 @@ def raise_alerts(
     if not stored:
         return 0
     tags = {t: h for h in new_hosts if (t := hosts.tag(h))}
+    listed = {hosts.url_tag(u) for u in new_urls}
     hits: dict[str, tuple[str, datetime, uuid.UUID, str]] = {}  # ref -> kind, seen, verdict, state
     for sha, tag, sealed, seen_at, verdict_id, state in stored:  # oldest first: it keeps the first
-        if sha in new_urls:
+        if sha in listed:
             if _known(hosts.reveal(sealed)):
                 continue
-            ref, kind = f"sha256:{sha}", "url"
+            ref, kind = f"url:{sha}", "url"
         elif tag in tags:
             if _known(tags[tag]) or not _host_listing_is_meaningful(tags[tag]):
                 continue  # a listing on a shared or official host says little about the host

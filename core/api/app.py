@@ -817,7 +817,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         expires = datetime.now(UTC) + timedelta(minutes=body.minutes)
         detail = {
-            "host_tag": hosts.tag(parsed.host), "url_sha256": parsed.url_sha256,
+            "host_tag": hosts.tag(parsed.host), "url_tag": hosts.url_tag(parsed.url_sha256),
             "minutes": body.minutes,
             "overridden_state": body.state, "expires_at": expires.isoformat(),
         }  # fmt: skip

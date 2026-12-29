@@ -56,6 +56,7 @@ def _write(
     refs: Sequence[ExtractedRef] = (),
 ) -> None:
     event_id = uuid.uuid4()
+    own = hosts.url_tag(digest) if kind is ArtifactKind.URL else digest
     kept = host if host and len(host) <= _MAX_HOST else None
     with engine.begin() as c:
         c.execute(
@@ -66,8 +67,8 @@ def _write(
                 id=v.artifact_id,
                 event_id=event_id,
                 kind=kind.value,
-                sha256=digest,
-                ref=f"sha256:{digest}",
+                sha256=own,
+                ref=own if kind is ArtifactKind.URL else f"sha256:{digest}",
                 host=hosts.seal(kept),
                 host_tag=hosts.tag(kept),
             )
@@ -88,6 +89,9 @@ def _write(
             )
         )
         for e in evidence:
+            about = e.sha256  # any hash but the file's or message's own is that of an address
+            if about is not None and about != own:
+                about = hosts.url_tag(about)
             c.execute(
                 insert(db.Evidence).values(
                     id=e.id,
@@ -95,7 +99,7 @@ def _write(
                     verdict_id=v.id,
                     kind=e.kind,
                     summary=hosts.seal(e.summary),
-                    sha256=e.sha256,
+                    sha256=about,
                 )
             )
         for r in v.provider_results:
@@ -141,7 +145,7 @@ def _write(
                     artifact_id=v.artifact_id,
                     domain_id=domain,
                     url=None,
-                    url_sha256=ref.url_sha256,
+                    url_sha256=hosts.url_tag(ref.url_sha256),
                     position=ref.position,
                 )
             )

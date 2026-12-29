@@ -6,10 +6,12 @@ text is `h1:` + the DPAPI blob in base64, readable only by this Windows user on 
 copied database, a backup or another account does not see the names. Lookups and grouping use a
 keyed hash (HMAC-SHA-256) whose key is itself kept under DPAPI in the data folder (`hostkey.dpapi`).
 
-Not covered: the SHA-256 of a whole address (`artifacts.sha256`, `extracted_urls.url_sha256`) has no
-key, because the threat feeds are matched against it. Someone holding a copy of the database can
-hash an address they guess, such as the front page of each site on a list, and see whether it is
-there. An address with anything unguessable in it stays hidden.
+The hash of a whole address is keyed too (`url_tag`: `artifacts.sha256` of a page,
+`extracted_urls.url_sha256`, evidence about an address, `retro_alerts.ref`). A plain SHA-256 would
+let someone holding a copy of the database hash an address they guess and see whether it is there.
+The tag is made from the plain hash, so hashes stored before can be converted without the address,
+and a threat feed is matched by tagging its hashes. Hashes of files and messages stay plain: they
+are compared with lists and shown to the person.
 
 Text written before sealing is read as it is (`reveal` passes it through) until
 `python -m core.db.hosts seal-existing` (or the core at start) seals it. Audit rows are append-only,
@@ -27,14 +29,16 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, delete, select, update
+from sqlalchemy import Engine, delete, or_, select, update
 
 PREFIX = "h1:"
+URL_PREFIX = "u1:"  # tells a keyed address hash from a plain one
 KEY_FILE = "hostkey.dpapi"
 UNREADABLE = "(sealed by another Windows user)"
 _lock = threading.Lock()
 _directory: Path | None = None
 _key: bytes | None = None
+_kept = False  # the key is on disk: what is tagged with it can be found again after a restart
 
 
 def _dpapi() -> bool:
@@ -44,13 +48,13 @@ def _dpapi() -> bool:
 def configure(directory: Path | None) -> None:
     """Where the keyed-hash key lives (the core's data folder). Unconfigured: a key for this process
     only, so tests and one-off tools never write a key file."""
-    global _directory, _key
+    global _directory, _key, _kept
     with _lock:
-        _directory, _key = directory, None
+        _directory, _key, _kept = directory, None, False
 
 
 def _tag_key() -> bytes:
-    global _key
+    global _key, _kept
     with _lock:
         if _key is not None:
             return _key
@@ -70,6 +74,7 @@ def _tag_key() -> bytes:
                 tmp.write_bytes(protect(fresh))
                 tmp.replace(path)
                 _key = fresh
+            _kept = True
         except OSError:
             # an unwritable or unreadable data folder must never stop a verdict or an audit record:
             # a key for this process only (lookups across restarts then miss; nothing is lost)
@@ -106,13 +111,60 @@ def tag(host: str | None) -> str | None:
     return hmac.new(_tag_key(), host.strip().lower().encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def seal_existing(engine: Engine, batch: int = 500) -> int:
-    """Seal what was stored in plain text before (idempotent). Returns how many values it sealed."""
+def url_tag(url_sha256: str) -> str:
+    """The keyed hash of a whole address, made from its SHA-256. Fits the column of that hash."""
+    if url_sha256.startswith(URL_PREFIX):
+        return url_sha256
+    made = hmac.new(_tag_key(), b"url:" + url_sha256.encode("ascii"), hashlib.sha256).hexdigest()
+    return URL_PREFIX + made[: 64 - len(URL_PREFIX)]
+
+
+def _tag_addresses(engine: Engine, batch: int) -> int:
+    """Turn the plain address hashes stored before into keyed ones. Returns how many."""
     from core.db import models as db
 
-    if not _dpapi():
-        return 0
+    art, ev, link, alert = db.Artifact, db.Evidence, db.ExtractedUrl, db.RetroAlert
+    page = art.kind == "URL"
+    todo: list[tuple[Any, Any, Any]] = [
+        (art, art.sha256, select(art.id, art.sha256).where(page)),
+        (link, link.url_sha256, select(link.id, link.url_sha256)),
+        (ev, ev.sha256,  # of a file or a message: evidence with another hash than its own
+         select(ev.id, ev.sha256).join(art, art.id == ev.artifact_id)
+         .where(ev.sha256.is_not(None), or_(page, ev.sha256 != art.sha256))),
+        (alert, alert.ref, select(alert.id, alert.ref).where(alert.ref.startswith("sha256:"))),
+    ]  # fmt: skip
     done = 0
+    for model, column, plain in todo:
+        while True:
+            with engine.begin() as c:
+                rows = c.execute(plain.where(~column.startswith(URL_PREFIX)).limit(batch)).all()
+                for row_id, value in rows:
+                    new = {column.key: url_tag(value.removeprefix("sha256:"))}
+                    if model is art:
+                        new["ref"] = new["sha256"]
+                    if model is alert:
+                        new["ref"] = "url:" + new["ref"]
+                        feed = select(alert.feed).where(alert.id == row_id).scalar_subquery()
+                        twin = select(alert.id).where(alert.ref == new["ref"], alert.feed == feed)
+                        if c.scalar(twin) is not None:  # raised again since: one of them is enough
+                            c.execute(delete(alert).where(alert.id == row_id))
+                            continue
+                    c.execute(update(model).where(model.id == row_id).values(**new))
+            done += len(rows)
+            if len(rows) < batch:
+                break
+    return done
+
+
+def seal_existing(engine: Engine, batch: int = 500) -> int:
+    """Seal what was stored in plain text before (idempotent). Returns how many values it sealed.
+    Not with a key that is gone after this run: a hash replaced with it could never be found."""
+    from core.db import models as db
+
+    _tag_key()
+    if not _dpapi() or not _kept:
+        return 0
+    done = _tag_addresses(engine, batch)
     plain_columns: list[tuple[Any, Any]] = [
         (db.Artifact, db.Artifact.host), (db.Detection, db.Detection.description),
         (db.Evidence, db.Evidence.summary), (db.Verdict, db.Verdict.explanation),

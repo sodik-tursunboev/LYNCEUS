@@ -300,7 +300,7 @@ def latest_verdict_for_url(engine: Engine, url_sha256: str) -> uuid.UUID | None:
         return c.scalar(
             select(db.Verdict.id)
             .join(db.Artifact, db.Artifact.id == db.Verdict.artifact_id)
-            .where(db.Artifact.sha256 == url_sha256)
+            .where(db.Artifact.sha256 == hosts.url_tag(url_sha256))
             .order_by(db.Verdict.created_at.desc())
             .limit(1)
         )

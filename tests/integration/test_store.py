@@ -42,7 +42,7 @@ def test_saves_the_whole_analysis(migrated: Engine) -> None:
     )
     if HOSTS_SEALED:
         assert "secure-check.test" not in art.host  # sealed at rest (ADR-007, H1 A8)
-    assert a.url and art.sha256 == a.url.url_sha256 and art.ref == f"sha256:{art.sha256}"
+    assert a.url and art.sha256 == art.ref == hosts.url_tag(a.url.url_sha256)
     assert ver.state == a.verdict.state.value and ver.risk_score == a.verdict.risk_score
     assert ver.ruleset_version == a.verdict.ruleset_version
     assert ver.engine_version == a.verdict.engine_version
@@ -75,7 +75,7 @@ def test_unparseable_input_is_stored_by_hash_alone(migrated: Engine, raw: str, r
     with migrated.connect() as c:
         art = c.execute(select(db.Artifact)).one()
         ver = c.execute(select(db.Verdict)).one()
-    assert (art.host, art.sha256) == (None, a.input_sha256)
+    assert (art.host, art.sha256) == (None, hosts.url_tag(a.input_sha256))
     assert (ver.state, ver.risk_score) == (VerdictState.UNKNOWN.value, None)
 
 

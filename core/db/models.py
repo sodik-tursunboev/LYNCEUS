@@ -73,7 +73,8 @@ class Artifact(Base):
     )
     kind: Mapped[str] = mapped_column(String(16))
     sha256: Mapped[str] = mapped_column(String(64), index=True)
-    ref: Mapped[str] = mapped_column(Text)  # "sha256:<hash>" in M1: no URL text before ADR-007
+    # sha256 of a file or message; of an address the keyed hash made from it (core/db/hosts.url_tag)
+    ref: Mapped[str] = mapped_column(Text)  # "sha256:<hash>", or that keyed hash: never URL text
     host: Mapped[str | None] = mapped_column(Text)  # sealed with DPAPI (ADR-007, core/db/hosts.py)
     host_tag: Mapped[str | None] = mapped_column(String(64), index=True)  # keyed hash, for lookups
     created_at: Mapped[CreatedAt]
@@ -101,7 +102,7 @@ class ExtractedUrl(Base):
     )
     domain_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("domains.id"), index=True)
     url: Mapped[str | None] = mapped_column(Text)  # always NULL until ADR-007 is signed off
-    url_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    url_sha256: Mapped[str] = mapped_column(String(64), index=True)  # keyed: hosts.url_tag
     position: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[CreatedAt]
 
@@ -360,9 +361,9 @@ RETRO_KINDS = ("url", "host")
 class RetroAlert(Base):
     """DA5 re-check: a link stored earlier was listed by a threat feed afterwards (core/retro).
 
-    One row per reference and feed, so a rerun adds nothing. `ref` is `sha256:<url hash>` (the exact
-    address) or `host:<keyed host hash>` (another address on a listed host); never a URL or a host
-    name. The verdict it points at is the one the link got when first seen: it is never edited."""
+    One row per reference and feed, so a rerun adds nothing. `ref` is `url:<keyed url hash>` (the
+    exact address) or `host:<keyed host hash>` (another address on a listed host); never a URL or a
+    host name. The verdict it points at is the one the link got when first seen, never edited."""
 
     __tablename__ = "retro_alerts"
     __table_args__ = (

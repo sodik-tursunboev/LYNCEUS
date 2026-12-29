@@ -201,10 +201,9 @@ def test_an_override_is_recorded_with_host_and_hash_never_the_url(tmp_path: Path
     with create_engine(url).connect() as conn:
         row = conn.execute(select(db.AuditLog)).one()
     assert (row.actor, row.action, row.target_type) == ("user", "override.grant", "url")
-    assert (
-        row.detail["host_tag"] == hosts.tag("paypal-login.test")
-        and len(row.detail["url_sha256"]) == 64
-    )
+    assert row.detail["host_tag"] == hosts.tag("paypal-login.test") and row.detail[
+        "url_tag"
+    ].startswith("u1:")
     assert "paypal-login.test" not in str(row.detail)  # H1 A8: the audit row names no site
     assert row.detail["overridden_state"] == "MALICIOUS" and row.detail["minutes"] == 15
     assert "PATHMARK" not in json.dumps(row.detail) and "QUERYMARK" not in json.dumps(row.detail)

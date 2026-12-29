@@ -23,13 +23,13 @@ Hashes, hosts, states, scores, rule names and counts. **Never**: a URL, a file n
 
 | Table | Holds |
 |---|---|
-| `events`, `artifacts` | when and from which source (browser, agent, email, API); kind; SHA-256 of the URL/file/message; the host (at most 253 characters) |
-| `domains`, `extracted_urls` | host names seen, SHA-256 of each extracted link (the link text itself is NULL) |
+| `events`, `artifacts` | when and from which source (browser, agent, email, API); kind; SHA-256 of the file or message, a keyed hash of the URL; the host (at most 253 characters), sealed with DPAPI |
+| `domains`, `extracted_urls` | host names seen (sealed, looked up by a keyed hash), a keyed hash of each extracted link (the link text itself is NULL) |
 | `verdicts`, `detections`, `evidence`, `provider_results` | the state, score, confidence, recommended and applied response; the rules that fired with their description; redacted evidence summaries (hosts, types, counts); what each provider said, when, and its provenance |
 | `actions`, `allowlist` | a response's state, the agent's opaque file id, the file's SHA-256, who decided, a reason code, times; allow-listed hashes with expiry. For an email action also the provider (`gmail` or `outlook`) and **the provider's message id (`mail_ref`)**, the one place a message id is kept in the clear: it is needed to find the message again, never returned by the API, never written to the audit log or any log, and cleared when the action is restored (a test plants an id and searches the API output, audit log, logs and every other column) |
-| `audit_logs` | who did what and when: action names, states, hash prefixes (12 characters); for a "continue anyway" override the host and a hash of the URL, never the URL |
+| `audit_logs` | who did what and when: action names, states, hash prefixes (12 characters); for a "continue anyway" override keyed hashes of the host and the URL, never the URL |
 
-There is no encryption of the database (ADR-007 is unsigned) because nothing in it is content. There is no automatic deletion: it grows until you clear it.
+The database as a whole is not encrypted. What names a site in it is: hosts and the texts that mention them are sealed with DPAPI for your Windows user, and addresses are kept as hashes with a key only that user can read (`core/db/hosts.py`). There is no automatic deletion: it grows until you clear it.
 
 ## What is stored on disk by the agent (`%LOCALAPPDATA%\Lynceus`, current user only)
 
