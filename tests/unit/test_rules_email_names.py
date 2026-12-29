@@ -95,6 +95,55 @@ def test_an_address_that_only_a_url_parser_reads_as_the_brand_does_not_vouch(dom
     assert "paypal.com" not in said and len(said) < 120
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Klaus Heinz",  # klau-SHEIN-z
+        "Ing. Jan Nov\u00e1k",  # an engineer's title, in several countries
+        "Dr. Ing. Hans Meier",
+        "Chase Miller",
+        "Purchase Department",
+        "Pineapple Studio",
+        "General Ledger",
+        "Luis Santander",
+        "Hotel Booking Office Krakow",
+        "uncle_slacky",
+        "Paying Team",
+    ],
+)
+@pytest.mark.parametrize("domain", ["sender.test", "gmail.com"])
+def test_people_and_offices_whose_name_holds_a_brand_are_left_alone(name: str, domain: str) -> None:
+    assert BRAND not in rules_for(f"{name} <someone@{domain}>")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["PayPal Support", "PayPalSupport", "Pay Pal", "ING", "ING Bank \u015al\u0105ski",
+     "Chase Fraud Alert", "ChaseSupport", "Apple ID", "Santander Bank", "Booking.com", "Visa 4421",
+     "InPost Paczkomat 12"],
+)  # fmt: skip
+@pytest.mark.parametrize("domain", ["evil-site.test", "gmail.com", "outlook.com", "proton.me"])
+def test_a_brand_is_named_from_any_address_that_anyone_can_have(name: str, domain: str) -> None:
+    assert BRAND in rules_for(f"{name} <help.desk7@{domain}>")
+
+
+@pytest.mark.parametrize(
+    ("sender", "flagged"),
+    [
+        ("Google Security <x9@gmail.com>", True),  # Google itself writes from google.com
+        ("Gmail Team <x9@googlemail.com>", True),
+        ("Microsoft account team <x9@outlook.com>", True),
+        ("Jan Gmail <jan@gmail.com>", False),  # how people name a second mailbox
+        ("Microsoft Outlook <jan@outlook.com>", False),
+        ("iCloud <jan@icloud.com>", False),
+        ("Microsoft Outlook Support <postmaster@outlook.com>", False),  # not one anyone can have
+        ("PayPal <service@mail.google.com>", False),  # a company's own domain still vouches
+    ],
+)
+def test_the_providers_name_on_its_own_mailboxes(sender: str, flagged: bool) -> None:
+    assert (BRAND in rules_for(sender)) is flagged
+
+
 def test_the_brand_itself_still_passes() -> None:
     assert BRAND not in rules_for("PayPal <service@mail.paypal.com>")
     assert BRAND not in rules_for("P\u00e1yPal <service@PayPal.com.>")

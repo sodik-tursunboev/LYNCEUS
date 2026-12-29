@@ -8,7 +8,7 @@ from urllib.parse import parse_qsl, unquote
 
 from core.urls.parse import HostKind, ParsedUrl, UrlFlag, parse_url
 from rules.url import rule
-from rules.url.data import brands, lists, official_domains, scoring
+from rules.url.data import brands, lists, official_domains, scoring, without_accidents
 
 CREDENTIAL_PHISH = "T1598.003"  # ATT&CK v20: Phishing for Information: Spearphishing Link
 MALICIOUS_LINK = "T1204.001"  # ATT&CK v20: User Execution: Malicious Link
@@ -229,6 +229,7 @@ def encoded_target(u: ParsedUrl) -> str | None:
 
 
 def _brand_named(text: str) -> str | None:
+    text = without_accidents(text)
     words = set(_WORD.split(text))
     for b in brands():
         if any(t in words or (len(t) >= 5 and t in text) for t in b.terms):

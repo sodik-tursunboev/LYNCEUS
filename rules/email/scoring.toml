@@ -2,7 +2,8 @@
 # Tune against the dev split only. Any change here changes ruleset_version.
 
 [ruleset]
-version = "1.7.0"  # 1.7.0 (DA2): what VirusTotal's engines say about a downloaded file's hash
+version = "1.8.0"  # 1.8.0: brands in a sender's name, and open mailboxes
+# 1.7.0 (DA2): what VirusTotal's engines say about a downloaded file's hash
 
 [thresholds]
 suspicious = 45

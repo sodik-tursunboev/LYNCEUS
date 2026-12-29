@@ -12,6 +12,18 @@ keywords = [
   "aktualizacja", "blokada", "faktura", "odblokuj", "zwrot",
 ]
 
+# Ordinary words that hold a brand's letters by accident (purCHASE, pineAPPLE, REVOLUTion). They are
+# taken out before a brand is looked for inside a longer word. Found by searching the 150,000 most
+# used words of eight languages for each brand term. Not here: "bookings", because fake Booking.com
+# pages use it. Only the start of a word is given where all its forms are meant.
+holds_a_brand = [
+  "purchas", "steeplechas", "pineapple", "grappl", "dappled", "appleton", "appleby", "applegate",
+  "applesauce", "revolution", "revolutie", "vorange", "orangerie", "embankment", "eximbank",
+  "springbank", "kledingbank", "openair", "sklarna", "klarnamen", "discordan", "discordia",
+  "amazonia", "amazonas", "telegrammatic", "pinstripe", "hyperledger", "batmobile", "slackline",
+  "slackware", "sheinbaum", "scrapbooking", "overbooking", "morlenbach", "seinpost",
+]
+
 # A whole path segment made only of these looks like a login or verification page.
 login_words = [
   "login", "signin", "logon", "verify", "auth", "reauth", "account", "update", "billing", "confirm",
@@ -63,7 +75,7 @@ shorteners = [
 # The last two are words with an accent: Swedish for apple, French for the tempo.
 not_typos = [
   "apply", "ample", "maple", "stream", "paypay", "adore", "abode", "goggles", "giggle",
-  "äpple", "allégro",
+  "äpple", "allégro", "openair", "sklarna", "amazone",
 ]
 
 # Official hosts where anyone can publish content: never allowlisted, whoever owns the domain.

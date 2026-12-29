@@ -30,6 +30,42 @@ credential_asks = [
   "kod blik", "numer karty", "dokonaj doplaty", "oplac",
 ]
 
+# Mailboxes anyone can open. The domain belongs to a brand, but it says nothing about the sender.
+open_mailboxes = [
+  "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com",
+  "icloud.com", "proton.me", "protonmail.com",
+]
+# Addresses there that only the provider itself can write from (bounces and notices).
+mailbox_own_senders = ["postmaster", "mailer-daemon", "noreply", "no-reply"]
+
+# Brand names that are also names of people, titles or ordinary words ("Ing. Jan Novak", "Chase
+# Miller", "General Ledger"), on top of the brands marked `fuzzy = false` in rules/url/brands.toml.
+# In a sender's name they count only when nothing but `sender_words` stands beside them.
+brand_words = ["apple", "santander", "allegro", "meta"]
+# What a company adds to its name as a sender. Latin letters, no accents.
+sender_words = [
+  # English
+  "account", "accounts", "action", "alert", "alerts", "and", "app", "assistance", "bank", "banking",
+  "billing", "business", "card", "cards", "care", "center", "centre", "co", "com", "confirmation",
+  "customer", "customers", "delivery", "department", "dept", "desk", "exchange", "express", "for",
+  "fraud", "from", "helpdesk", "important", "help", "id", "inc", "invoice", "invoices", "limited", "live", "llc",
+  "login", "ltd", "meeting", "meetings", "member", "notice", "notification", "notifications",
+  "of", "official", "online", "order", "orders", "pay", "payment", "payments", "plc", "prevention",
+  "prime", "receipt", "receipts", "refund", "refunds", "reminder", "reply", "required", "rewards", "statement", "secure", "security",
+  "service", "services", "store", "support", "team", "the", "update", "updates", "verification",
+  "verify", "via", "wallet", "your",
+  # Polish
+  "bankowosc", "bezpieczenstwo", "bezpieczenstwa", "dostawa", "dzial", "faktura", "klienta",
+  "konto", "obsluga", "platnosc", "platnosci", "pocztowy", "polska", "pomoc", "potwierdzenie",
+  "powiadomienie", "powiadomienia", "przelew", "skarbowy", "slaski", "twoje", "urzad", "weryfikacja",
+  "wsparcie", "zamowienie", "zamowienia", "zespol",
+  # German, Czech, French, Italian, Spanish
+  "ag", "assistenza", "banka", "bezpecnost", "cliente", "client", "clienti", "compte", "conto",
+  "cuenta", "deutschland", "gmbh", "konto", "kunden", "kundenservice", "podpora", "rechnung", "sa",
+  "securite", "seguridad", "servicio", "servizio", "sicherheit", "sicurezza", "soporte", "ucet",
+  "zahlung", "zakaznicka",
+]
+
 # Extensions that look harmless, and the file types they should really be. A pdf that is really an
 # executable is the point. Unlisted extensions are not checked.
 [expected_magic]

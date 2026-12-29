@@ -266,8 +266,9 @@ def test_every_reference_in_a_verdict_resolves() -> None:
     assert set(r.verdict.evidence_ids) == ids
     assert all(set(s.evidence_ids) <= ids for s in r.verdict.signals)
     assert r.verdict.engine_version == ENGINE_VERSION
+    # 1.8.0: brands in a sender's name, and mailboxes anyone can open
     assert r.verdict.ruleset_version.startswith(
-        "1.7.0+"
+        "1.8.0+"
     )  # 1.7.0: a file hash's reputation (DA2); 1.6.0: downloaded installers and their origin (DA1);
     # 1.5.0 the brain category (AI1); 1.4.0 active SVG (H1 C2); 1.3.0 macros (ADR-023)
 

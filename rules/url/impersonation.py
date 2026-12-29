@@ -13,7 +13,14 @@ from functools import cache
 from core.urls import popular
 from core.urls.parse import HostKind, ParsedUrl
 from rules.url import rule
-from rules.url.data import Brand, brands, lists, official_domains, skeleton
+from rules.url.data import (
+    Brand,
+    brands,
+    lists,
+    official_domains,
+    skeleton,
+    without_accidents,
+)
 
 _MIN_FUZZY = 5  # shorter terms match exactly: everything is one edit from "ups"
 # DA1: a misspelling needs a longer term: one edit from a 5-letter brand is an ordinary word too
@@ -155,6 +162,7 @@ def _keeps_the_start(label: str, term: str) -> bool:
 
 
 def _brand_in_label(label: str) -> tuple[Brand, str] | None:
+    label = without_accidents(label)
     tokens = set(re.split(r"[-_]", label))
     for b, t in _terms():
         if t in tokens or (len(t) >= _MIN_FUZZY and t in label):

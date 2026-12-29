@@ -1,6 +1,7 @@
 """Load the rule pack's data files once. Offline; nothing here touches the network."""
 
 import hashlib
+import re
 import tomllib
 import unicodedata
 from dataclasses import dataclass
@@ -51,6 +52,16 @@ def brands() -> tuple[Brand, ...]:
 def official_domains() -> dict[str, str]:
     """Registered domain -> brand name."""
     return {d: b.name for b in brands() for d in b.domains}
+
+
+@cache
+def _holds_a_brand() -> re.Pattern[str]:
+    return re.compile("|".join(map(re.escape, lists()["holds_a_brand"])))
+
+
+def without_accidents(text: str) -> str:
+    """Lowercase text without the ordinary words that hold a brand's letters by accident."""
+    return _holds_a_brand().sub("-", text)
 
 
 @cache
