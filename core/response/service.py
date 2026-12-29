@@ -114,11 +114,14 @@ def transition(
             s = step(row.state, event)
             if not s.legal or not s.changed:
                 return Transition(True, s.legal, False, row.state)
-            if actor == "policy" and row.state != "PENDING":
-                # auto mode answers a waiting proposal, nothing else: the agent's list is a moment
-                # old, and what you dismissed in that moment stays dismissed
-                return Transition(True, False, False, row.state)
             now = _now()
+            if actor == "policy" and (
+                row.state != "PENDING"
+                or c.scalar(select(func.count()).where(_active(row.sha256, now)))
+            ):
+                # auto mode answers a waiting proposal, nothing else: the agent's list is a moment
+                # old, and what you dismissed or allow-listed in that moment stays that way
+                return Transition(True, False, False, row.state)
             values: dict[str, Any] = {"state": s.new_state}
             if event in (Event.APPROVE, Event.DISMISS):
                 values |= {

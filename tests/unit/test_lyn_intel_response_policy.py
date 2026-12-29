@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from core.db import models as db
 from core.files import engine as file_engine
-from tests.unit.test_response import World
+from tests.unit.test_response import AUTH, World
 
 
 @pytest.fixture
@@ -49,3 +49,14 @@ def test_a_failed_move_is_tried_again_only_by_you(world: World) -> None:
     assert world.result(a, "failed", "locked").status_code == 200
     assert world.act(a, "approve", actor="policy").status_code == 409
     assert world.act(a, "approve").json()["state"] == "APPROVED"
+
+
+def test_auto_mode_leaves_a_file_you_allow_listed_while_it_was_waiting(world: World) -> None:
+    a = world.pending()
+    with world.engine.connect() as c:
+        sha256 = c.scalar(select(db.Action.sha256))
+    allowed = world.client.post("/v1/allowlist", json={"sha256": sha256}, headers=AUTH)
+    assert allowed.status_code == 200
+    assert world.act(a, "approve", actor="policy").status_code == 409
+    assert state(world) == ("PENDING", None)
+    assert world.act(a, "approve").status_code == 200  # your own click still counts
