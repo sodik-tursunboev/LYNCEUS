@@ -1,4 +1,5 @@
-"""Append-only audit records (convention only: see KNOWN_LIMITATIONS). Redacted before storing."""
+"""Append-only audit records (a database trigger refuses changes: migration 0004), redacted like the
+log before they are stored: what is written here cannot be taken out again."""
 
 import json
 from collections.abc import Mapping
@@ -10,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import Engine, insert
 
 from core.db import models as db
+from core.log import redact_value
 
 
 def record(
@@ -27,7 +29,7 @@ def record(
                 action=action,
                 target_type=target_type,
                 target_id=target_id,
-                detail=dict(detail),
+                detail=redact_value(dict(detail)),
             )
         )
 
@@ -46,7 +48,7 @@ def record_anywhere(
             pass
     data_dir.mkdir(parents=True, exist_ok=True)
     line = {"at": datetime.now(UTC).isoformat(), "actor": actor, "action": action,
-            "target_type": target_type, "detail": dict(detail)}  # fmt: skip
+            "target_type": target_type, "detail": redact_value(dict(detail))}  # fmt: skip
     with (data_dir / "audit.jsonl").open("a", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(line, sort_keys=True) + "\n")
     return "file"
