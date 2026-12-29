@@ -1,5 +1,5 @@
 import type { LinkState, NativeLink } from "./native";
-import { AGENT_DOWN, AGENT_SLOW, gravity, isBad, type State, type VerdictReply } from "./protocol";
+import { AGENT_DOWN, AGENT_SLOW, gravity, isBad, type Reply, type State, type VerdictReply } from "./protocol";
 import { askedForm, isCheckable, keyOf, MAX_SHOWN, Overrides, RuleBook, VerdictCache, type Entry } from "./store";
 
 export const MAX_RULES = 500;
@@ -91,19 +91,25 @@ export class Guard {
     const key = await keyOf(d.url);
     if (await this.overrides.active(key)) return;
 
-    let entry = await this.cache.get(key);
+    const entry = await this.cache.get(key);
     if (!entry) {
-      const reply = await this.link.request({ type: "check_url", url: askedForm(d.url) });
-      if (reply.type !== "verdict") {
-        this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
-        return;
-      }
-      this.badge("ok");
-      entry = await this.remember(d.url, key, reply);
-      if (reply.deeperAfterS !== undefined) this.askAgainLater(d.tabId, d.url, key, entry.state, reply.deeperAfterS);
+      const judged = (reply: Reply): Promise<void> => this.judged(d.tabId, d.url, key, reply);
+      await judged(await this.link.request({ type: "check_url", url: askedForm(d.url) }, undefined, (reply) => void judged(reply)));
+      return;
     }
-    if (!isBad(entry.state)) return;
-    await this.warn(d.tabId, d.url, key, entry.state);
+    if (isBad(entry.state)) await this.warn(d.tabId, d.url, key, entry.state);
+  }
+
+  /** The agent's answer about a page, in time or late. */
+  private async judged(tabId: number, url: string, key: string, reply: Reply): Promise<void> {
+    if (reply.type !== "verdict") {
+      this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
+      return;
+    }
+    this.badge("ok");
+    const entry = await this.remember(url, key, reply);
+    if (reply.deeperAfterS !== undefined) this.askAgainLater(tabId, url, key, entry.state, reply.deeperAfterS);
+    if (isBad(entry.state)) await this.warn(tabId, url, key, entry.state);
   }
 
   /** The verdict goes under the key of the whole URL. BENIGN about only the start of a URL is not kept: the rest was not read. */
@@ -127,15 +133,17 @@ export class Guard {
     this.later(async () => {
       if (!this.reasking.delete(waiting)) return; // asked already
       if (!this.isOn(tabId, url) || (await this.overrides.active(key))) return; // moved on, or closed
-      const reply = await this.link.request({ type: "check_url", url: askedForm(url) });
-      if (reply.type !== "verdict") {
-        this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
-        return;
-      }
-      if (gravity(reply.state) <= gravity(had)) return;
-      const entry = await this.remember(url, key, reply);
-      await this.removeRule(key); // an older rule would still name the lower state
-      await this.warn(tabId, url, key, entry.state);
+      const answered = async (reply: Reply): Promise<void> => {
+        if (reply.type !== "verdict") {
+          this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
+          return;
+        }
+        if (gravity(reply.state) <= gravity(had)) return;
+        const entry = await this.remember(url, key, reply);
+        await this.removeRule(key); // an older rule would still name the lower state
+        await this.warn(tabId, url, key, entry.state);
+      };
+      await answered(await this.link.request({ type: "check_url", url: askedForm(url) }, undefined, (reply) => void answered(reply)));
     }, seconds * 1000);
   }
 

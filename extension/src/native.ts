@@ -8,6 +8,9 @@ interface Waiting {
   timer: ReturnType<typeof setTimeout>;
 }
 
+type Late = (r: Reply) => void;
+const MAX_LATE = 200;
+
 /**
  * One Native Messaging port to the agent. It never throws and never waits forever: a request
  * always ends in a reply, and when the host or the agent is not there that reply is an
@@ -18,6 +21,7 @@ export class NativeLink {
   state: LinkState = "down";
   private port: chrome.runtime.Port | null = null;
   private readonly waiting = new Map<string, Waiting>();
+  private readonly late = new Map<string, Late>(); // asked, timed out, may still be answered
   private seq = 0;
   private pause = 1000;
   private retry: ReturnType<typeof setTimeout> | undefined;
@@ -42,14 +46,22 @@ export class NativeLink {
     }
   }
 
-  /** Always resolves. A missing agent, a dropped port and a slow agent all come back as error replies. */
-  request(req: Request, timeoutMs = 6000): Promise<Reply> {
+  /**
+   * Always resolves. A missing agent, a dropped port and a slow agent all come back as error replies.
+   * The native host answers one question at a time, so with several tabs opening an answer can come
+   * after the time-out; `late` gets it then. A verdict must not be lost because it was slow.
+   */
+  request(req: Request, timeoutMs = 6000, late?: Late): Promise<Reply> {
     const id = `${++this.seq}-${Math.random().toString(36).slice(2, 8)}`;
     if (!this.connect() || !this.port) return Promise.resolve({ type: "error", id, error: AGENT_DOWN });
     const port = this.port;
     return new Promise<Reply>((resolve) => {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
+        if (late) {
+          this.late.set(id, late);
+          for (const old of [...this.late.keys()].slice(0, -MAX_LATE)) this.late.delete(old);
+        }
         this.setState("down");
         resolve({ type: "error", id, error: AGENT_SLOW });
       }, timeoutMs);
@@ -69,6 +81,9 @@ export class NativeLink {
     const wasAgentError = reply.type === "error" && (reply.error === AGENT_DOWN || reply.error === AGENT_SLOW);
     this.setState(wasAgentError ? "down" : "up");
     this.finish(reply.id, reply);
+    const late = this.late.get(reply.id);
+    this.late.delete(reply.id);
+    late?.(reply);
   }
 
   private onDisconnect(port: chrome.runtime.Port): void {
@@ -80,6 +95,7 @@ export class NativeLink {
   private dropPort(port: chrome.runtime.Port): void {
     if (this.port !== port) return;
     this.port = null;
+    this.late.clear();
     this.setState("down");
     for (const id of [...this.waiting.keys()]) this.finish(id, { type: "error", id, error: AGENT_DOWN });
     clearTimeout(this.retry);
