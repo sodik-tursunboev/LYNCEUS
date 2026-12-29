@@ -9,6 +9,7 @@ elements after it (one pass). Relative links are returned as written; the host r
 the WHATWG parser, because that is what a browser would do.
 """
 
+import json
 import re
 from html.parser import HTMLParser
 from typing import Any
@@ -211,11 +212,14 @@ class Budget:
         url = url.strip()
         if not url:
             return None
-        if len(self.links) >= MAX_LINKS or self.link_bytes + len(url) > MAX_LINK_BYTES:
+        url = url[:MAX_LINK_URL]
+        # counted as it leaves the sandbox: one control character takes six bytes there, and a reply
+        # over the output cap is lost whole
+        size = len(json.dumps(url, ensure_ascii=False).encode("utf-8", "replace"))
+        if len(self.links) >= MAX_LINKS or self.link_bytes + size > MAX_LINK_BYTES:
             self.hit.add("links")
             return None
-        url = url[:MAX_LINK_URL]
-        self.link_bytes += len(url)
+        self.link_bytes += size
         rec: dict[str, Any] = {"part": part, "kind": kind, "url": url, "text": "", "flags": flags}
         self.links.append(rec)
         return rec

@@ -11,7 +11,7 @@ from mailhelp import ok_result
 from core.contracts import VerdictState
 from core.email.engine import analyze_message
 from core.email.models import MessageScan, WorkerReply
-from core.sandbox import frame
+from core.sandbox import Limits, frame
 
 GUEST = Path(__file__).parents[2] / "core" / "sandbox" / "guest" / "main.py"
 HEAD = b"From: a@x.test\r\nSubject: s\r\nMIME-Version: 1.0\r\n"
@@ -116,3 +116,12 @@ def test_the_extension_windows_would_use_survives(given: bytes, kept: str) -> No
 
 def test_the_answer_is_one_json_document() -> None:
     assert json.loads(answer(ODD["half a surrogate pair in the body"]))["ok"] is True
+
+
+@pytest.mark.parametrize("char", ["\x01", "\U0001f600"])
+def test_links_that_grow_on_the_way_out_stay_under_the_output_cap(char: str) -> None:
+    links = "".join(f'<a href="https://e.test/{i}{char * 8000}">x</a>' for i in range(140))
+    out = answer(html(b"Content-Type: text/html; charset=utf-8", LURE + links.encode()))
+    assert len(out) < Limits().max_output_bytes // 2
+    scan = WorkerReply.model_validate_json(out).scan
+    assert scan is not None and "links" in scan.limits_hit and len(scan.links) > 10
