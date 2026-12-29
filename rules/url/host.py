@@ -25,8 +25,8 @@ def ip_obfuscated(u: ParsedUrl) -> str | None:
 
 
 def _before_the_at(u: ParsedUrl) -> str:
-    """All of it, decoded, as a reader sees it: with `https:%2F%2Fpaypal.com` in front
-    of the @, the user name is only `https` and the password part holds the decoy. Never put in evidence."""
+    """All of it, decoded, as a reader sees it: with `https:%2F%2Fpaypal.com` in front of the @, the
+    user name is only `https` and the password part holds the decoy. Never put in evidence."""
     authority = re.split(r"[/?#]", u.normalized.partition("//")[2], maxsplit=1)[0]
     return unquote(authority.rpartition("@")[0]).lower()
 
