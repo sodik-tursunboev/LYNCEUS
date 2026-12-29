@@ -383,6 +383,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if refresh is not None:
             refresh.cancel()
             await asyncio.gather(refresh, return_exceptions=True)
+        await run_in_threadpool(audit_failed_sign_in, stopping=True)
         for runner in quarantine:
             await run_in_threadpool(runner.stop)
         for service in mailboxes:
@@ -501,17 +502,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if caller != "agent":
             raise HTTPException(status.HTTP_403_FORBIDDEN, "only the agent may do this")
 
-    failed = {"minute": 0, "count": 0}
+    failed = {"minute": 0, "more": 0}
+    failed_lock = threading.Lock()
 
-    def audit_failed_sign_in() -> None:
-        """Failed sign-ins, counted per minute: one audit row per minute with any, no token text."""
-        minute = int(time.time() // 60)
-        if failed["minute"] != minute and failed["count"]:
-            write_audit("api.auth_failed", "api", {"count": failed["count"],
-                                                    "minute": failed["minute"] * 60})  # fmt: skip
-            failed["count"] = 0
-        failed["minute"] = minute
-        failed["count"] += 1
+    def audit_failed_sign_in(stopping: bool = False) -> None:
+        """Failed sign-ins, no token text: the first of a minute is recorded at once, the others of
+        that minute as one count, when the next minute has one or the core stops."""
+        now = int(time.time() // 60)
+        with failed_lock:
+            first = not stopping and failed["minute"] != now
+            minute, more = failed["minute"], failed["more"]
+            if first:
+                failed["minute"], failed["more"] = now, 0
+            elif stopping:
+                failed["more"] = 0
+            else:
+                failed["more"] += 1
+        if more and (first or stopping):
+            write_audit("api.auth_failed", "api", {"count": more, "minute": minute * 60})
+        if first:
+            write_audit("api.auth_failed", "api", {"count": 1, "minute": now * 60})
 
     def write_audit(action: str, target_type: str, detail: dict[str, object]) -> None:
         try:
@@ -690,8 +700,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         data: bytes | None,
         magic: str | None,
         host: str | None,
-        file_ref: str | None = None,
+        file_ref: str | None,
+        caller: Caller,
     ) -> FileResponse:
+        if caller != "agent":
+            file_ref = None  # it names a file the agent holds: a console session has none
         reputation = None
         if file_rep is not None and wants_reputation(name):  # DA2, before a parser slot is taken
             digest = (
@@ -703,7 +716,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "1", {"sha256": digest}
             ):  # the local lists know it: no need
                 reputation, outcome = await file_rep.ask(digest)  # only the hash leaves
-                write_audit("file.reputation", "file", {"by": "core", "answer": outcome})
+                await run_in_threadpool(  # storage: never on the event loop
+                    write_audit, "file.reputation", "file", {"by": "core", "answer": outcome}
+                )
         try:
             await asyncio.wait_for(parser_slots.acquire(), timeout=1.0)
         except TimeoutError:
@@ -723,7 +738,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             parser_slots.release()
         if advisor is not None and data is not None:  # advice only, never raises (see above)
             analysis = await advisor.advise_file(analysis, data)
-        persisted = await stored(save_file_analysis, analysis, EventSource.AGENT)
+        persisted = await stored(
+            save_file_analysis, analysis,
+            EventSource.AGENT if caller == "agent" else EventSource.API,
+        )  # fmt: skip
         action_id: uuid.UUID | None = None
         allowed = False
         if persisted and db is not None:
@@ -761,7 +779,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             }
         },
     )
-    async def analyze_file_bytes(request: Request) -> FileResponse:
+    async def analyze_file_bytes(
+        request: Request, caller: Annotated[Caller, Depends(require_token)]
+    ) -> FileResponse:
         if request.headers.get("content-type", "").split(";")[0].strip().lower() != (
             "application/octet-stream"
         ):
@@ -776,14 +796,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await _file_verdict(
             name, len(data), request.headers.get("x-lynceus-sha256", ""), data, None,
             request.headers.get("x-lynceus-origin-host"),
-            _file_ref(request.headers.get("x-lynceus-file-id")),
+            _file_ref(request.headers.get("x-lynceus-file-id")), caller,
         )  # fmt: skip
 
     @app.post("/v1/files/check", dependencies=[Depends(require_token), Depends(limiter)])
-    async def check_file(body: FileCheck) -> FileResponse:
+    async def check_file(
+        body: FileCheck, caller: Annotated[Caller, Depends(require_token)]
+    ) -> FileResponse:
         return await _file_verdict(
-            body.name, body.size, body.sha256, None, body.magic, body.origin_host, body.file_ref
-        )
+            body.name, body.size, body.sha256, None, body.magic, body.origin_host, body.file_ref,
+            caller,
+        )  # fmt: skip
 
     @app.post("/v1/overrides", dependencies=[Depends(require_token), Depends(limiter)])
     async def record_override(body: OverrideRequest) -> OverrideResponse:
