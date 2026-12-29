@@ -23,7 +23,8 @@ namespace Lynceus.NativeHost
 {
     internal static class Connector
     {
-        private static readonly TimeSpan ConnectTimeout = TimeSpan.FromMilliseconds(300);
+        /// <summary>Long enough for a busy computer: giving up on an agent that is there leaves pages unchecked.</summary>
+        private static readonly TimeSpan ConnectTimeout = TimeSpan.FromMilliseconds(1500);
 
         internal static Task<Stream?> ConnectFromDiskAsync(string dataDir, CancellationToken ct) =>
             Endpoints.ReadSecret(Endpoints.SecretPath(dataDir)) is { } secret

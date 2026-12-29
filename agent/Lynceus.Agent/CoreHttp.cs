@@ -157,6 +157,11 @@ public static class CoreHttp
                 socket?.Dispose();
                 refused = e;
             }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                socket?.Dispose(); // Windows asks a closed port again for two seconds before it says so: on to the next address
+                refused = new SocketException((int)SocketError.TimedOut);
+            }
             catch
             {
                 socket?.Dispose();
