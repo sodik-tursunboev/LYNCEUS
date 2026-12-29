@@ -154,7 +154,7 @@ def _scan(
     )  # fmt: skip
 
 
-def _explain(scored: Scored, signals: list[Signal], inspected: bool) -> str:
+def _explain(scored: Scored, signals: list[Signal], inspected: bool, not_opened: str = "") -> str:
     if scored.state is VerdictState.UNKNOWN:
         base = (
             f"{len(signals)} weak signal(s), not enough to call it."
@@ -164,11 +164,11 @@ def _explain(scored: Scored, signals: list[Signal], inspected: bool) -> str:
         why = f"{base} {NOT_EXAMINED}"
     else:
         why = f"Score {scored.risk_score} from: {', '.join(s.rule_id for s in signals)}."
-    return (
-        why
-        if inspected
-        else why + " The contents were not opened (too large or not an inspectable type)."
-    )
+    if inspected:
+        return why
+    if not_opened:
+        return f"{why} {not_opened} The contents were not opened."
+    return why + " The contents were not opened (too large or not an inspectable type)."
 
 
 def _unscored(
@@ -229,7 +229,7 @@ def analyze_file(
     active: list[str] = []
     inspected = False
 
-    def decide() -> FileAnalysis:
+    def decide(not_opened: str = "") -> FileAnalysis:
         try:
             files = (info,) if info else ()
             scan = _scan(clean, flags, size, digest, magic, html, active)
@@ -237,19 +237,28 @@ def analyze_file(
             inside = [h for h in mail.known_bad(scan, files) if h.where == "archive entry"]
             hits = tuple(dict.fromkeys([*known, *inside]))
             ctx = Ctx(scan, tuple(links), None, None, files, hits)
-            installer = _ext(clean) in scoring()["file"]["installer_extensions"] and magic == "exe"
+            installer = _ext(clean) in scoring()["file"]["installer_extensions"] and (
+                magic == "exe" or (not_opened != "" and magic is None)
+            )
             return _report(
                 aid, digest, found, ctx, links, files, inspected, host, installer, reputation,
-                origin_lookup,
+                origin_lookup, not_opened,
             )  # fmt: skip
         except Exception:  # an engine bug is an explicit ERROR, never a silent pass
             log.exception("file analysis failed")
             return _unscored(aid, digest, VerdictState.ERROR, "Analysis failed.", "error", host)
 
     def stopped(state: VerdictState, why: str, reason: str) -> FileAnalysis:
-        """The file could not be opened: UNKNOWN or ERROR, unless its hash already identifies it."""
+        """The file could not be opened: UNKNOWN or ERROR, unless what is known without opening it
+        (its hash, its name, where it came from) flags it. A file that breaks the parser must not
+        lose the signs it already showed. A sandbox that is down says nothing about the file: that
+        stays an ERROR, which the agent tries again."""
         identified = bool(known) or _reputation_decides(reputation)
-        return decide() if identified else _unscored(aid, digest, state, why, reason, host)
+        if identified or not reason.startswith("sandbox_"):
+            judged = decide(why)
+            if identified or judged.report.verdict.state in _FLAGGED:
+                return judged
+        return _unscored(aid, digest, state, why, reason, host)
 
     if data is not None and len(data) > MAX_FILE_BYTES:
         why = f"The file is over the {MAX_FILE_BYTES}-byte limit for opening."
@@ -403,11 +412,12 @@ def _report(
     installer: bool = False,
     reputation: FileRep | None = None,
     origin_lookup: OriginLookup | None = None,
+    not_opened: str = "",
 ) -> FileAnalysis:
     """Rules, score and report for one file whose facts are in `ctx`. `installer`: a program with an
     installer's name, which weighs less as a download than as an attachment (DA1). `reputation`:
     what VirusTotal says about its hash (DA2). `origin_lookup`: what was stored about its origin
-    site (DA5)."""
+    site (DA5). `not_opened`: why the contents could not be read, when they should have been."""
     signals, evidence = mail.rule_signals(ctx, digest)
     if installer:
         signals = [_as_download(s) for s in signals]
@@ -421,7 +431,7 @@ def _report(
     if scored.state is VerdictState.MALICIOUS:
         scored = scored._replace(recommended_response=ResponseAction.QUARANTINE)
     verdict = mail.build_verdict(
-        aid, scored, signals, evidence, _explain(scored, signals, inspected)
+        aid, scored, signals, evidence, _explain(scored, signals, inspected, not_opened)
     )
     verdict = verdict.model_copy(
         update={"engine_version": ENGINE_VERSION, "ruleset_version": ruleset_version()}
