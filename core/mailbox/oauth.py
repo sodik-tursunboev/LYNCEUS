@@ -12,6 +12,7 @@ import base64
 import hashlib
 import http.server
 import secrets
+import socket
 import threading
 import time
 from collections.abc import Callable
@@ -76,7 +77,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             and ("code" in q or "error" in q)
         ):
             self.server.result = q
-            body, code = b"Lynceus is connected. You can close this tab.", 200
+            # the code still has to be exchanged and the scopes checked: only the terminal knows
+            body, code = b"Lynceus got the answer. The terminal says whether it worked.", 200
+            if "error" in q:
+                body = b"The permission was not given. Nothing was stored."
         else:
             self.server.strays += 1
             body, code = b"Not the expected sign-in response.", 400
@@ -92,6 +96,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
 
 class _Listener(http.server.HTTPServer):
+    allow_reuse_address = False  # on Windows it would let another program share the port
+
+    def server_bind(self) -> None:
+        if exclusive := getattr(socket, "SO_EXCLUSIVEADDRUSE", None):  # Windows only
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
     def __init__(
         self, state: str, hosts: tuple[str, ...] = ("127.0.0.1",), redirect_host: str = "127.0.0.1"
     ) -> None:

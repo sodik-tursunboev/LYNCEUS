@@ -90,6 +90,8 @@ class State:
         self.seen: deque[str] = deque(maxlen=SEEN_LIMIT)
         self.attempts: dict[str, int] = {}
         self._seen_set: set[str] = set()
+        self._written = path.exists()
+        self._signed_out = False
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             hid = data.get("history_id")
@@ -120,14 +122,27 @@ class State:
         self._remember(key)
         self.attempts.pop(key, None)
 
+    def begin(self) -> None:
+        """Before a poll: `disconnect` (another process) removes the file, and this position goes
+        with it. It belongs to an account that is signed out and must not serve the next one."""
+        if self._signed_out or (self._written and not self.path.exists()):
+            self._signed_out = self._written = False
+            self.history_id = None
+            self.seen.clear()
+            self._seen_set.clear()
+            self.attempts.clear()
+
     def save(self) -> None:
-        if self.look_only:
+        if self._written and not self.path.exists():
+            self._signed_out = True  # in the middle of a poll: nothing more of it is written
+        if self.look_only or self._signed_out:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         body = {"history_id": self.history_id, "seen": list(self.seen), "attempts": self.attempts}
         tmp.write_text(json.dumps(body), encoding="utf-8")
         replace_retrying(tmp, self.path)
+        self._written = True
 
 
 def replace_retrying(src: Path, dst: Path, tries: int = 6) -> None:
@@ -186,6 +201,7 @@ class Mailbox:
             return
         self.stats.polls += 1
         self._late, self._failed, self._through = {}, {}, 0
+        self.state.begin()
         while self._restored:
             self.state.mark(self._restored.popleft())
         try:

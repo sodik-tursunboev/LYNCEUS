@@ -94,8 +94,9 @@ class MailQuarantineRunner:
                     return done  # the whole mailbox is slow or throttled: stop this round
                 done += self._finish(work.id, restoring, REASON.get(e.kind, "mail_error"))
                 continue
-            except Exception:  # noqa: BLE001  (one message must not stop the others; logged by class)
-                log.exception("a mail move failed unexpectedly")
+            except Exception as e:  # noqa: BLE001  (one message must not stop the others)
+                # by class only: the text of an error can carry the message id
+                log.error("a mail move failed unexpectedly: %s", type(e).__name__)
                 done += self._finish(work.id, restoring, "mail_error")
                 continue
             self._moved[(work.id, restoring)] = new_ref
@@ -137,5 +138,5 @@ class MailQuarantineRunner:
         while not self._stop.wait(self._interval):
             try:
                 self.poll_once()
-            except Exception:  # noqa: BLE001  (the loop must outlive any one failure)
-                log.exception("the mail quarantine step failed unexpectedly")
+            except Exception as e:  # noqa: BLE001  (the loop must outlive any one failure)
+                log.error("the mail quarantine step failed: %s", type(e).__name__)
