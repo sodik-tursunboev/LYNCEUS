@@ -7,7 +7,7 @@ import pytest
 from core.intel.egress import public_name
 from core.urls import psl
 from core.urls.parse import ParsedUrl, parse_url
-from rules.email.links import shown_target
+from rules.email.links import shown_targets
 
 
 @pytest.mark.parametrize("suffix", ["com.np", "com.mm", "co.ck", "com.pg", "com.jm"])
@@ -17,8 +17,7 @@ def test_a_wildcard_suffix_is_a_known_suffix(suffix: str) -> None:
     u = parse_url(f"https://{host}/x")
     assert isinstance(u, ParsedUrl)
     assert public_name(u) == f"some-new-bank.{suffix}"
-    shown = shown_target(f"Log in at {host} now")
-    assert shown is not None and shown.registered_domain == f"some-new-bank.{suffix}"
+    assert set(shown_targets(f"Log in at {host} now")) == {f"some-new-bank.{suffix}"}
 
 
 def test_the_exception_to_a_wildcard_is_known_too() -> None:
