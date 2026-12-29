@@ -43,6 +43,11 @@ describe("what the warning page may say", () => {
     expect(settled(1000, 1800)).toBe(true);
   });
 
+  it("can be shown in a private window: only a split extension may open its own pages there", () => {
+    const manifest = JSON.parse(readFileSync(new URL("../manifest.template.json", import.meta.url), "utf8")) as { incognito?: string };
+    expect(manifest.incognito).toBe("split");
+  });
+
   it("hidden buttons are really hidden: .actions sets a display of its own", () => {
     expect(readFileSync(new URL("../static/page.css", import.meta.url), "utf8")).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important/);
   });
