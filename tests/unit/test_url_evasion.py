@@ -19,7 +19,8 @@ def rules(url: str) -> set[str]:
 @pytest.mark.parametrize(
     "url",
     [
-        "https://https:%2F%2Fpaypal.com%2Flogin@evil.test/",  # pragma: allowlist secret  (user: "https")
+        # in this one the user name is only "https"
+        "https://https:%2F%2Fpaypal.com%2Flogin@evil.test/",  # pragma: allowlist secret
         "https://https:%2F%2Fbank.example@evil.test/",  # pragma: allowlist secret
         "https://x:www.ing.pl@evil.test/",  # pragma: allowlist secret
         "https://:www.bank.example@evil.test/",
