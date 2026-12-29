@@ -44,7 +44,7 @@ public sealed class AgentService(AgentConfig config, ILogger<AgentService> log) 
         var responses = new ActionRunner(
             core, flagged, quarantine, config.ResponseMode, text => Notify(toasts, text),
             pipeline.Suppress, log);
-        var secret = Endpoints.LoadOrCreateSecret(dataDir);
+        var secret = Endpoints.LoadOrCreateSecret(AgentConfig.DefaultDataDir); // where the native host looks; it does not read agent.json
         var handler = new RequestHandler(core, () => pipeline.Stats, (host, state) => Notify(toasts, ToastText.ForBlock(host, state)));
         var server = new PipeServer(Endpoints.PipeName(), secret, handler, log);
         var supervisor = new CoreSupervisor(config, token, log, new RollingLog(Path.Combine(dataDir, "core.log")));

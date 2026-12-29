@@ -31,3 +31,20 @@ internal static class TestLinks
         Assert.Equal(0, made.ExitCode);
     }
 }
+
+internal static class TestPaths
+{
+    /// <summary>The repository's agent folder.</summary>
+    public static string Agent { get; } = Find();
+
+    private static string Find()
+    {
+        var folder = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(folder, "Lynceus.slnx")))
+        {
+            folder = Path.GetDirectoryName(folder) ?? throw new DirectoryNotFoundException("agent folder");
+        }
+
+        return folder;
+    }
+}

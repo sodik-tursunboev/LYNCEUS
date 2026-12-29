@@ -89,35 +89,39 @@ public static class Endpoints
 
     public static string SecretPath(string dataDir) => Path.Combine(dataDir, "pipe.secret");
 
-    /// <summary>The per-install secret the host proves it knows. Created once, by the agent, and never overwritten.</summary>
+    /// <summary>
+    /// The per-install secret the host proves it knows. Created once, by the agent, and kept. Only a file whose
+    /// content is no secret at all (cut short by a crash) is replaced, never one that cannot be read just now.
+    /// </summary>
     public static string LoadOrCreateSecret(string dataDir)
     {
         Directory.CreateDirectory(dataDir);
         var path = SecretPath(dataDir);
-        if (!File.Exists(path))
+        try
         {
-            var fresh = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-            try
+            if (!File.Exists(path) || Usable(File.ReadAllText(path)) is null)
             {
-                using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-                stream.Write(Encoding.ASCII.GetBytes(fresh));
+                var temp = path + ".tmp";
+                File.WriteAllText(temp, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+                File.Move(temp, path, overwrite: true);
             }
-            catch (IOException) when (File.Exists(path))
-            {
-                // another start-up created it first: use theirs
-            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // another start-up is at it: use theirs, if there is one below
         }
 
         return ReadSecret(path) ?? throw new InvalidDataException("the pipe secret file is unreadable or too short");
     }
+
+    private static string? Usable(string content) => content.Trim() is { Length: >= 16 and <= 256 } secret ? secret : null;
 
     /// <summary>The secret, or null if there is none yet or it is not usable.</summary>
     public static string? ReadSecret(string path)
     {
         try
         {
-            var text = File.ReadAllText(path).Trim();
-            return text.Length is >= 16 and <= 256 ? text : null;
+            return Usable(File.ReadAllText(path));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
