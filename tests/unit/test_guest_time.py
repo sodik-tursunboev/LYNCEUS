@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 
 import htmlscan
+import limits
 import mailparse
 import pytest
 
@@ -94,3 +95,13 @@ def test_tag_heavy_parts_share_one_budget() -> None:
     raw = ("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n" + body * 300).encode()
     scan = quick(lambda: mailparse.scan(raw))
     assert isinstance(scan, dict) and "html_tags" in scan["limits_hit"]
+
+
+def test_a_flood_of_empty_parts_does_not_cost_the_first_ones() -> None:
+    lure = 'Content-Type: text/html\r\n\r\n<a href="https://evil-site.test/">x</a>\r\n--b\r\n'
+    head = "From: a@x.test\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n"
+    raw = (head + lure + "\r\n--b\r\n" * 1_300_000).encode()
+    scan = quick(lambda: mailparse.scan(raw))
+    assert isinstance(scan, dict) and "parts" in scan["limits_hit"]
+    assert [link["url"] for link in scan["links"]] == ["https://evil-site.test/"]
+    assert len(scan["parts"]) == limits.MAX_PARTS - 1  # the container is the other one

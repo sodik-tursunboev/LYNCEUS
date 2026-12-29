@@ -169,16 +169,29 @@ def _message_headers(msg: Any, hit: set[str]) -> dict[str, Any]:
     }
 
 
+class _PartsLimit(Exception):  # noqa: N818  (not an error: enough was read)
+    def __init__(self, root: "_Node") -> None:
+        super().__init__()
+        self.root = root
+
+
 class _Node(email.message.Message):
     """A part that knows how deep it sits. Below MAX_DEPTH it is one block of bytes to the parser:
     reading every line against hundreds of open boundaries takes minutes, and running out of stack
-    would lose the whole message, the parts above included."""
+    would lose the whole message, the parts above included. Past MAX_PARTS the parser stops: ten
+    megabytes of empty parts would otherwise fill the memory before the scan looks at one."""
 
     depth = 0
+    count = 0  # parts below the root, kept on the root
+    root: "_Node"
 
     def attach(self, payload: Any) -> None:
-        payload.depth = self.depth + 1
+        root = self if self.depth == 0 else self.root
+        payload.depth, payload.root = self.depth + 1, root
         super().attach(payload)
+        root.count += 1
+        if root.count > MAX_PARTS:
+            raise _PartsLimit(root)
 
     def get_content_type(self) -> str:
         deep = self.depth > MAX_DEPTH
@@ -186,7 +199,10 @@ class _Node(email.message.Message):
 
 
 def _parse(raw: bytes) -> Any:
-    return BytesParser(_Node, policy=email.policy.compat32).parsebytes(raw)
+    try:
+        return BytesParser(_Node, policy=email.policy.compat32).parsebytes(raw)
+    except _PartsLimit as limit:
+        return limit.root
 
 
 _PATH = re.compile(r"^1(?:\.[1-9][0-9]{0,3}){0,20}$")
