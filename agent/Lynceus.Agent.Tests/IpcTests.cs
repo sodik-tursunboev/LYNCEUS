@@ -399,7 +399,7 @@ public class BridgeTests
         using var rig = new AgentRig();
         var (exit, replies) = await Drive(To(rig), Endpoints.ExtensionOrigin, """{"v":1,"type":"status","id":"a"}""", """{"v":1,"type":"status","id":"b"}""");
         Assert.Equal(0, exit);
-        Assert.Equal(new[] { "a", "b" }, replies.Select(r => r.GetProperty("id").GetString()).ToArray());
+        Assert.Equal(["a", "b"], replies.Select(r => r.GetProperty("id").GetString()).Order()); // worked on side by side, so in any order
         Assert.All(replies, r => Assert.Equal("status", r.GetProperty("type").GetString()));
     }
 

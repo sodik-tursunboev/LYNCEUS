@@ -11,6 +11,7 @@ public sealed class RequestHandler(CoreClient core, Func<PipelineStats> stats, A
     internal const string OverrideNotRecorded = "override_not_recorded";
 
     internal static readonly TimeSpan CoreDeadline = TimeSpan.FromSeconds(4);
+    internal static readonly TimeSpan StatusDeadline = TimeSpan.FromSeconds(2); // the extension waits three for a status
 
     public async Task<byte[]> HandleAsync(Request request, CancellationToken ct)
     {
@@ -18,10 +19,12 @@ public sealed class RequestHandler(CoreClient core, Func<PipelineStats> stats, A
         {
             case RequestType.Status:
                 var s = stats();
+                var coreUp = await WithinDeadlineAsync(core.IsUpAsync, false, ct, StatusDeadline).ConfigureAwait(false);
                 return Protocol.Build(
                     w =>
                     {
                         w.WriteString("agent", "ok");
+                        w.WriteString("core", coreUp ? "up" : "down"); // without it pages open unchecked; an older extension ignores this field
                         w.WriteNumber("judged", s.Judged);
                         w.WriteNumber("waiting", s.WaitingForCore);
                     },
@@ -83,10 +86,10 @@ public sealed class RequestHandler(CoreClient core, Func<PipelineStats> stats, A
     }
 
     /// <summary>A core that takes too long is a core failure to report, not a reason to hang up on the browser.</summary>
-    private static async Task<T> WithinDeadlineAsync<T>(Func<CancellationToken, Task<T>> ask, T tooLate, CancellationToken ct)
+    private static async Task<T> WithinDeadlineAsync<T>(Func<CancellationToken, Task<T>> ask, T tooLate, CancellationToken ct, TimeSpan? deadline = null)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(CoreDeadline);
+        limit.CancelAfter(deadline ?? CoreDeadline);
         try
         {
             return await ask(limit.Token).ConfigureAwait(false);
