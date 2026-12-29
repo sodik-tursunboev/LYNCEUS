@@ -4,6 +4,10 @@ Nothing is extracted or written to disk. Entry data is read only to learn its ty
 for an archive inside an archive, up to MAX_NESTED_BYTES; every byte read is charged to one budget,
 so a bomb is reported (declared sizes, ratios, limits) and never expanded. It reports facts about
 names, types and sizes; the host's rules decide what is dangerous.
+
+The programs people unpack with are forgiving, so this is too: a wrong checksum, a name that differs
+in an entry's own header or bytes in front of the archive hide nothing. What cannot be read costs
+only itself and is reported in `limits`.
 """
 
 import bz2
@@ -14,6 +18,9 @@ import re
 import tarfile
 import zipfile
 import zlib
+from collections.abc import Callable
+from contextlib import suppress
+from functools import partial
 from typing import Any
 
 import contentscan
@@ -29,7 +36,10 @@ from limits import (
     MAX_MEMBERS,
     MAX_NAME_CHARS,
     MAX_NESTED_BYTES,
+    MAX_REPAIRS,
     MAX_SNIFF,
+    MAX_STREAMS,
+    MAX_UNPACK_MEMORY,
 )
 
 _EXT = re.compile(r"^[a-z0-9]{1,10}$")
@@ -37,6 +47,19 @@ _DRIVE = re.compile(r"^[A-Za-z]:")
 _SPLIT = re.compile(r"[\\/]")
 _ARCHIVES = {"zip", "gz", "bz2", "xz", "tar"}
 _MAX_PAIRS = 10
+# Read first, so that no number of harmless entries in front uses up the limits: what makes an
+# Office file do something, then what Windows or Office runs. The order decides nothing else.
+_PACKAGE = re.compile(
+    r"\[content_types\]\.xml$|.*\.rels$|.*vbaproject\.bin$|xl/(?:workbook\.xml$|macrosheets/)"
+)
+_FIRST = frozenset(
+    {
+        "exe", "scr", "com", "pif", "cpl", "dll", "msi", "jar", "js", "jse", "vbs", "vbe", "wsf",
+        "wsh", "hta", "ps1", "bat", "cmd", "lnk", "url", "reg", "chm", "docm", "dotm", "xlsm",
+        "xltm", "xlam", "xlsb", "pptm", "ppam", "doc", "xls", "ppt", "rtf", "html", "htm",
+        "shtml", "svg",
+    }
+)  # fmt: skip
 _LOOK_INSIDE = {
     None,
     "lnk",
@@ -61,6 +84,13 @@ _EXTERNAL_TYPES = {
 }
 
 
+def _pieces(name: str) -> list[str]:
+    """An entry's file name split at its dots, in lower case and as Windows creates the file:
+    without the dots and blanks at its end. The last piece of two or more is the extension."""
+    last = _SPLIT.split(name)[-1][-MAX_NAME_CHARS:].lower().strip()
+    return [piece.strip() for piece in last.rstrip(". ").split(".")]
+
+
 class _State:
     def __init__(self) -> None:
         self.entries = 0
@@ -75,6 +105,7 @@ class _State:
         self.pairs: list[list[str]] = []
         self.limits: set[str] = set()
         self.left: int = MAX_ARCHIVE_BUDGET
+        self.repairs = MAX_REPAIRS  # damaged streams that may still be read bit by bit
         self.members: list[dict[str, Any]] = []
         self.member_left: int = MAX_MEMBER_TOTAL
         self.office: str | None = None
@@ -92,18 +123,18 @@ class _State:
         if len(self.members) >= MAX_MEMBERS:
             self.limits.add("members")
             return
-        pieces = name[:MAX_NAME_CHARS].strip().lower().split(".")
-        ext = pieces[-1].strip() if len(pieces) > 1 else ""
+        pieces = _pieces(name)
+        ext = pieces[-1] if len(pieces) > 1 else ""
         content = None
+        looks = magic in _LOOK_INSIDE
         part = name.replace("\\", "/").lower()
-        if (
-            part.startswith("xl/macrosheets/")
-            and part.endswith(".xml")
-            and self.member_left >= len(body)
-        ):
+        sheet = part.startswith("xl/macrosheets/") and part.endswith(".xml")
+        if (sheet or looks) and self.member_left < len(body):
+            self.limits.add("members")  # hashed, but not looked into
+        elif sheet:
             self.member_left -= len(body)  # an Excel 4.0 macro sheet: formulas, read as such
             content = xlmscan.scan_xlm_xml(body, self.xlm_auto, part in self.xlm_hidden)
-        elif magic in _LOOK_INSIDE and self.member_left >= len(body):
+        elif looks:
             self.member_left -= len(body)
             found = contentscan.scan_content(body, magic)
             content = None if found.get("kind") == "none" else found
@@ -131,20 +162,18 @@ class _State:
         self.total = min(self.total + max(size, 0), 1 << 50)
         if packed is not None and size > 0:
             self.ratio = min(max(self.ratio, size / max(packed, 1)), 1e12)
-        name = name[:MAX_NAME_CHARS]
         parts = _SPLIT.split(name)
         if ".." in parts or name.startswith(("/", "\\")) or _DRIVE.match(name) or "\x00" in name:
             self.traversal += 1
         if encrypted:
             self.encrypted += 1
-        pieces = parts[-1].strip().lower().split(".")
+        pieces = _pieces(name)
         if len(pieces) < 2:
             return
-        ext = pieces[-1].strip()
+        inner, ext = pieces[-2:]
         key = ext if _EXT.match(ext) else "(odd)"
         if key in self.exts or len(self.exts) < MAX_EXTS:
             self.exts[key] = self.exts.get(key, 0) + 1
-        inner = pieces[-2].strip()
         pair = [inner, ext]
         if (
             len(pieces) >= 3
@@ -157,41 +186,125 @@ class _State:
 
     def sniff(self, head: bytes) -> str | None:
         magic: str | None = detect_magic(head)
+        if magic is None and is_padded_zip(head):
+            magic = "zip"
         if magic:
             self.magics[magic] = self.magics.get(magic, 0) + 1
         return magic
 
 
-def _safe_read(reader: Any, n: int, st: _State) -> bytes:
+def _safe_read(st: _State, reader: Any, n: int) -> bytes:
     try:
         data = bytes(reader.read(n))
     except (MemoryError, RecursionError):
         raise
     except Exception:  # noqa: BLE001  (a hostile archive may raise anything; it just reads as empty)
+        st.limits.add("bad_archive")
         return b""
     st.charge(len(data))
     return data
 
 
-def _open_nested(st: _State, depth: int, size: int, opener: Any) -> None:
+# ---- compressed streams ------------------------------------------------------------------------
+_DAMAGED = (zlib.error, lzma.LZMAError, OSError, EOFError, ValueError)
+
+
+def _streams(
+    new: Callable[[], Any], packed: memoryview, cap: int, step: int, most: int, out: bytearray
+) -> str | None:
+    """Unpack into `out` until it holds `cap` bytes, `step` bytes of input at a time: up to `most`
+    streams that follow each other, as every unpacker does. The limit that ended it, if any."""
+    at, count = 0, 0
+    while at < len(packed) and len(out) < cap:
+        if count and packed[at] == 0:  # padding between two streams
+            at = len(packed) - len(bytes(packed[at:]).lstrip(b"\0"))
+        if count and (packed[at : at + 2] != packed[:2] or most == 1):
+            return None  # not another stream: whatever stands behind the last one is ignored
+        if count == most:
+            return "entries"
+        unpacker = new()
+        count += 1
+        while at < len(packed) and len(out) < cap and not unpacker.eof:
+            chunk: Any = packed[at : at + step]
+            at += len(chunk)
+            while len(out) < cap and not unpacker.eof:
+                piece = unpacker.decompress(chunk, cap - len(out))
+                out += piece
+                chunk = getattr(unpacker, "unconsumed_tail", b"")
+                if not chunk and (not piece or getattr(unpacker, "needs_input", True)):
+                    break
+        if not unpacker.eof:
+            return None if len(out) >= cap else "bad_archive"  # cut off
+        at -= len(unpacker.unused_data)
+    return None
+
+
+def _unpack(
+    new: Callable[[], Any], packed: memoryview, cap: int, st: _State, most: int = 1
+) -> bytes:
+    """At most `cap` bytes. A damaged stream gives what comes out before the damage."""
+    out = bytearray()
+    try:
+        limit = _streams(new, packed, cap, len(packed), most, out)
+    except _DAMAGED:
+        limit = "bad_archive"
+        if st.repairs:
+            st.repairs -= 1
+            out.clear()
+            with suppress(*_DAMAGED):
+                _streams(new, packed, cap, 1 if len(packed) <= 1 << 16 else 1024, most, out)
+    if limit:
+        st.limits.add(limit)
+    return bytes(out)
+
+
+def _read_entry(
+    zf: zipfile.ZipFile, data: bytes, info: zipfile.ZipInfo, cap: int, st: _State
+) -> bytes:
+    """Up to `cap` bytes of a zip entry. Its own header may give another name, flags or checksum
+    than the directory: that stops Python, but not the programs people unpack with."""
+    at = info.header_offset
+    head = data[at : at + 30] if at >= 0 else b""
+    start = at + 30 + int.from_bytes(head[26:28], "little") + int.from_bytes(head[28:30], "little")
+    packed = memoryview(data)[start : start + info.compress_size]
+    if head[:4] == b"PK\x03\x04" and info.compress_type == zipfile.ZIP_STORED:
+        return bytes(packed[:cap])
+    if head[:4] == b"PK\x03\x04" and info.compress_type == zipfile.ZIP_DEFLATED:
+        return _unpack(lambda: zlib.decompressobj(-15), packed, cap, st)
+    # LZMA: two bytes of version, two of length, one of settings, then the memory it asks for
+    asks = int.from_bytes(packed[5:9], "little") if info.compress_type == zipfile.ZIP_LZMA else 0
+    if asks > MAX_UNPACK_MEMORY:
+        st.limits.add("bad_archive")
+        return b""
+    try:
+        with zf.open(info) as f:
+            return bytes(f.read(cap))
+    except (MemoryError, RecursionError):
+        raise
+    except Exception:  # noqa: BLE001  (an unknown method, a wrong header, damaged data)
+        st.limits.add("bad_archive")
+        return b""
+
+
+def _open_nested(st: _State, depth: int, size: int, read: Callable[[int], bytes]) -> None:
     if depth + 1 > MAX_ARCHIVE_DEPTH:
         st.limits.add("depth")
         return
     if size > MAX_NESTED_BYTES or size > st.left:
         st.limits.add("nested_size")
         return
-    try:
-        with opener() as f:
-            inner = _safe_read(f, MAX_NESTED_BYTES + 1, st)
-    except (MemoryError, RecursionError):
-        raise
-    except Exception:  # noqa: BLE001
-        return
+    inner = read(MAX_NESTED_BYTES + 1)
     if len(inner) > MAX_NESTED_BYTES:
         st.limits.add("nested_size")
         return
     st.nested += 1
     _walk(inner, depth + 1, st)
+
+
+def _rank(info: zipfile.ZipInfo) -> int:
+    if _PACKAGE.match(info.filename.replace("\\", "/").lower()):
+        return 0
+    return 1 if _pieces(info.filename)[-1] in _FIRST else 2
 
 
 def _zip(data: bytes, depth: int, st: _State) -> None:
@@ -202,52 +315,43 @@ def _zip(data: bytes, depth: int, st: _State) -> None:
     except Exception:  # noqa: BLE001
         st.limits.add("bad_archive")
         return
+
+    def read(info: zipfile.ZipInfo, cap: int) -> bytes:
+        body = _read_entry(zf, data, info, cap, st)
+        st.charge(len(body))
+        return body
+
     with zf:
-        infos = zf.infolist()
+        infos = sorted(zf.infolist(), key=_rank)
         if len(infos) > MAX_ENTRIES:
             st.limits.add("entries")
             infos = infos[:MAX_ENTRIES]
-        _office_facts(zf, infos, st)
+        _office_facts(zf, data, infos, st)
         for info in infos:
             if st.spent:
                 break
             encrypted = bool(info.flag_bits & 0x1)
             st.entry(info.filename, info.file_size, info.compress_size, encrypted)
-            if info.is_dir() or encrypted or info.file_size == 0:
+            if info.is_dir() or encrypted or not (info.file_size or info.compress_size):
                 continue
-            try:
-                with zf.open(info) as f:
-                    head = _safe_read(f, MAX_SNIFF, st)
-            except (MemoryError, RecursionError):
-                raise
-            except Exception:  # noqa: BLE001, S112
-                continue
-            magic = st.sniff(head)
+            whole = info.file_size <= MAX_MEMBER_BYTES
+            body = read(info, MAX_MEMBER_BYTES + 1 if whole else MAX_SNIFF)
+            magic = st.sniff(body)
             if magic in _ARCHIVES:
-                _open_nested(st, depth, info.file_size, lambda i=info: zf.open(i))
-            elif info.file_size <= MAX_MEMBER_BYTES and not st.spent:
-                try:
-                    with zf.open(info) as f:
-                        body = _safe_read(f, MAX_MEMBER_BYTES + 1, st)
-                except (MemoryError, RecursionError):
-                    raise
-                except Exception:  # noqa: BLE001, S112
-                    continue
-                if len(body) <= MAX_MEMBER_BYTES:
-                    st.member(info.filename, body, magic)
+                _open_nested(st, depth, info.file_size, partial(read, info))
+            elif whole and body and len(body) <= MAX_MEMBER_BYTES and not st.spent:
+                st.member(info.filename, body, magic)
 
 
-def _read_part(zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> bytes:
-    try:
-        with zf.open(info) as f:
-            return bytes(f.read(cap))
-    except (MemoryError, RecursionError):
-        raise
-    except Exception:  # noqa: BLE001
-        return b""
+def _read_part(
+    zf: zipfile.ZipFile, data: bytes, info: zipfile.ZipInfo, cap: int, st: _State
+) -> bytes:
+    return _read_entry(zf, data, info, cap, st)
 
 
-def _office_facts(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo], st: _State) -> None:
+def _office_facts(
+    zf: zipfile.ZipFile, data: bytes, infos: list[zipfile.ZipInfo], st: _State
+) -> None:
     """A zip that is really an Office document: does it carry a macro project, a template or object
     fetched from the Internet, or a DDE field? Read from the package structure, never opened."""
     names = {i.filename.replace("\\", "/"): i for i in infos}
@@ -259,7 +363,7 @@ def _office_facts(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo], st: _State)
     st.vba_project = any(n.lower().endswith("vbaproject.bin") for n in names)
     rels = [i for n, i in names.items() if n.lower().endswith(".rels")][:40]
     for info in rels:
-        xml = _read_part(zf, info, 65_536).decode("utf-8", "replace")
+        xml = _read_part(zf, data, info, 65_536, st).decode("utf-8", "replace")
         for tag in _REL.findall(xml):
             target = _REL_TARGET.search(tag)
             kind = _REL_TYPE.search(tag)
@@ -274,10 +378,10 @@ def _office_facts(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo], st: _State)
         low = name.lower()
         wanted = low in ("word/document.xml", "word/footnotes.xml")
         if (wanted or low.startswith("xl/externallinks/")) and _DDE.search(
-            _read_part(zf, info, 524_288)
+            _read_part(zf, data, info, 524_288, st)
         ):
             st.dde = True
-    _xlm_facts(zf, names, st)
+    _xlm_facts(zf, data, names, st)
 
 
 _SHEET_TAG = re.compile(r"<sheet\b[^>]*>", re.IGNORECASE)
@@ -289,19 +393,23 @@ def _attr(tag: str, name: str) -> str:
     return m.group(1) if m else ""
 
 
-def _xlm_facts(zf: zipfile.ZipFile, names: dict[str, zipfile.ZipInfo], st: _State) -> None:
+def _xlm_facts(
+    zf: zipfile.ZipFile, data: bytes, names: dict[str, zipfile.ZipInfo], st: _State
+) -> None:
     """Does the workbook run its Excel 4.0 macros on opening (an Auto_Open name), and which macro
     sheets does it hide? Read from workbook.xml and its relationships, so a macro sheet can be
     reported as hidden when it is scanned."""
     book = names.get("xl/workbook.xml")
     if book is None:
         return
-    xml = _read_part(zf, book, 262_144).decode("utf-8", "replace")
+    xml = _read_part(zf, data, book, 262_144, st).decode("utf-8", "replace")
     st.xlm_auto = bool(re.search(r"(?i)_xlnm\.auto_open|name\s*=\s*\"auto_open\"", xml))
     rels = names.get("xl/_rels/workbook.xml.rels")
     targets: dict[str, str] = {}
     if rels is not None:
-        for tag in _REL_TAG.findall(_read_part(zf, rels, 65_536).decode("utf-8", "replace")):
+        for tag in _REL_TAG.findall(
+            _read_part(zf, data, rels, 65_536, st).decode("utf-8", "replace")
+        ):
             targets[_attr(tag, "Id")] = _attr(tag, "Target")
     for tag in _SHEET_TAG.findall(xml):
         if _attr(tag, "state").lower() in ("hidden", "veryhidden"):
@@ -336,13 +444,14 @@ def _tar(data: bytes, depth: int, st: _State) -> None:
                 if not member.isfile() or member.size == 0:
                     continue
                 stream = tf.extractfile(member)
-                head = _safe_read(stream, MAX_SNIFF, st) if stream else b""
+                head = _safe_read(st, stream, MAX_SNIFF) if stream else b""
                 magic = st.sniff(head)
                 if magic in _ARCHIVES:
-                    _open_nested(st, depth, member.size, lambda m=member: tf.extractfile(m))
+                    stream = tf.extractfile(member)
+                    _open_nested(st, depth, member.size, partial(_safe_read, st, stream))
                 elif member.size <= MAX_MEMBER_BYTES and not st.spent:
                     again = tf.extractfile(member)
-                    body = _safe_read(again, MAX_MEMBER_BYTES + 1, st) if again else b""
+                    body = _safe_read(st, again, MAX_MEMBER_BYTES + 1) if again else b""
                     if len(body) <= MAX_MEMBER_BYTES:
                         st.member(member.name, body, magic)
         except (MemoryError, RecursionError):
@@ -351,21 +460,17 @@ def _tar(data: bytes, depth: int, st: _State) -> None:
             st.limits.add("bad_archive")
 
 
-def _decompress(data: bytes, magic: str, st: _State) -> bytes | None:
+_STREAMS: dict[str, Callable[[], Any]] = {
+    "gz": lambda: zlib.decompressobj(31),
+    "bz2": bz2.BZ2Decompressor,
+    "xz": lambda: lzma.LZMADecompressor(memlimit=MAX_UNPACK_MEMORY),
+}
+
+
+def _decompress(data: bytes, magic: str, st: _State) -> bytes:
     """At most the remaining budget; more than that is a bomb and is reported, not read."""
     cap = max(st.left, 0)
-    try:
-        if magic == "gz":
-            out = zlib.decompressobj(31).decompress(data, cap + 1)
-        elif magic == "bz2":
-            out = bz2.BZ2Decompressor().decompress(data, cap + 1)
-        else:
-            out = lzma.LZMADecompressor().decompress(data, cap + 1)
-    except (MemoryError, RecursionError):
-        raise
-    except Exception:  # noqa: BLE001
-        st.limits.add("bad_archive")
-        return None
+    out = _unpack(_STREAMS[magic], memoryview(data), cap + 1, st, MAX_STREAMS)
     if len(out) > cap:
         st.limits.add("decompressed_bytes")
         out = out[:cap]
@@ -373,16 +478,28 @@ def _decompress(data: bytes, magic: str, st: _State) -> bytes | None:
     return out
 
 
-def _walk(data: bytes, depth: int, st: _State) -> str | None:
+def is_padded_zip(data: bytes) -> bool:
+    """A zip behind other bytes: the directory at its end is what programs read. A browser extension
+    package is one by design, and is left as it is."""
+    return (
+        b"PK\x05\x06" in data[-66_000:]
+        and data[:4] != b"Cr24"
+        and zipfile.is_zipfile(io.BytesIO(data))
+    )
+
+
+def _walk(data: bytes, depth: int, st: _State) -> None:
     st.depth = max(st.depth, depth)
     magic: str | None = detect_magic(data[:600])
+    if magic is None and is_padded_zip(data):
+        magic = "zip"
     if magic == "zip":
         _zip(data, depth, st)
     elif magic == "tar":
         _tar(data, depth, st)
     elif magic in ("gz", "bz2", "xz"):
         inner = _decompress(data, magic, st)
-        if inner is not None:
+        if inner:
             inner_magic = detect_magic(inner[:600])
             if inner_magic == "tar":
                 _tar(inner, depth, st)
@@ -399,12 +516,15 @@ def _walk(data: bytes, depth: int, st: _State) -> str | None:
                         _walk(inner, depth + 1, st)
     else:
         st.limits.add("bad_archive")
-    return magic
 
 
 def scan_archive(data: bytes) -> dict[str, Any]:
     st = _State()
-    fmt = _walk(data, 0, st)
+    fmt = detect_magic(data[:600])
+    try:
+        _walk(data, 0, st)
+    except (MemoryError, RecursionError):  # keep what was found so far
+        st.limits.add("bad_archive")
     return {
         "kind": "archive",
         "format": fmt if fmt in _ARCHIVES else "zip",

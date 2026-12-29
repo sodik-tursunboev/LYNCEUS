@@ -19,7 +19,7 @@ from limits import MAX_CONTENT_BYTES, MAX_CONTENT_CHARS
 
 _REF = re.compile(r"[A-Z]{1,3}[0-9]{1,6}")
 _TOKEN = re.compile(
-    r"""\s*(?:(?P<str>"(?:[^"]|"")*")|(?P<num>\d+(?:\.\d+)?)"""
+    r"""\s*+(?:(?P<str>"(?:[^"]|"")*")|(?P<num>\d+(?:\.\d+)?)"""
     r"""|(?P<ref>\$?[A-Z]{1,3}\$?\d{1,6})(?![\w(])|(?P<name>[A-Za-z_][\w.]*)(?=\s*\()"""
     r"""|(?P<op>[&(),+]))"""
 )

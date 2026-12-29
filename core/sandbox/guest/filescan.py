@@ -73,10 +73,10 @@ def macro_excerpt(data: bytes) -> str:
 
 
 def inspect_data(data: bytes) -> dict[str, Any]:
-    magic = detect_magic(data[:600])
-    if magic in ARCHIVES:
-        import archives
+    import archives
 
+    magic = detect_magic(data[:600])
+    if magic in ARCHIVES or (magic is None and archives.is_padded_zip(data)):
         archive: dict[str, Any] = archives.scan_archive(data)
         return archive
     if magic == "pdf":
