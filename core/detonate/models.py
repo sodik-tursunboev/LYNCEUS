@@ -3,11 +3,18 @@ a browser that just ran a hostile page, so it is data to check, never something 
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
 Url = Annotated[str, StringConstraints(max_length=2048)]
 Host = Annotated[str, StringConstraints(max_length=253)]
 Short = Annotated[str, StringConstraints(max_length=300)]
+_MANY = 10_000
+# how often the page did something. Cut, not refused: a page that opens ten thousand dialogs would
+# otherwise have its whole report thrown away, and with it everything it showed
+Count = Annotated[
+    int, BeforeValidator(lambda n: min(n, _MANY) if isinstance(n, int) else n), Field(ge=0)
+]
+Code = Annotated[str, StringConstraints(max_length=60, pattern=r"^[A-Za-z0-9_]*$")]
 
 
 class _Closed(BaseModel):
@@ -46,7 +53,7 @@ Marker = Literal[
 
 class PageReport(_Closed):
     status: Literal["ok", "partial", "dead", "error"]
-    error: Annotated[str, StringConstraints(max_length=60)] | None = None
+    error: Code | None = None  # a word of ours, shown in the explanation; never free text
     final_url: Url = ""
     chain: list[Url] = Field(default_factory=list, max_length=20)
     http_status: int | None = None
@@ -72,8 +79,8 @@ class PageReport(_Closed):
     # attacker text
     code: Annotated[str, StringConstraints(max_length=12_000)] = ""
     downloads: list[Download] = Field(default_factory=list, max_length=10)
-    popups: int = Field(default=0, ge=0, le=10_000)
-    dialogs: int = Field(default=0, ge=0, le=10_000)
+    popups: Count = 0
+    dialogs: Count = 0
     tls: Tls | None = None
     screenshot: Annotated[str, StringConstraints(max_length=400_000)] | None = None  # base64 JPEG
     browser: Annotated[str, StringConstraints(max_length=40)] = ""
@@ -81,7 +88,7 @@ class PageReport(_Closed):
     # H1 C5: the desktop visit showed nothing (refused, blank or a bot check), so the page was
     # opened once more as a phone, and this report is what the phone was shown
     phone_view: bool = False
-    desktop_status: Annotated[str, StringConstraints(max_length=20)] | None = None
+    desktop_status: Annotated[Code, StringConstraints(max_length=20)] | None = None
     # DA1: when the page was opened (seconds since 1970, UTC). Set by the core when the report
     # comes back from the container (runner.py), never taken from the page; None on reports kept
     # before DA1
