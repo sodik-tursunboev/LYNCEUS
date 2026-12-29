@@ -16,6 +16,7 @@ MAX_TAGS = 50_000
 MAX_HTML_DEPTH = 200
 MAX_EXCERPT = 20_000  # visible text handed to the host for keyword checks
 MAX_FILENAME = 255
+MAX_CHARSET = 60  # characters of a charset name reported
 MAX_SUBJECT = 256
 MAX_DEFECTS = 20
 
