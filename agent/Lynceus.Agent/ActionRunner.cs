@@ -123,13 +123,22 @@ public sealed class ActionRunner(
     public async Task PollOnceAsync(CancellationToken ct)
     {
         // "off" never moves a file into quarantine, but a restore is something you asked for: it always runs.
-        var wanted = mode == "off" ? "RESTORE_REQUESTED" : "PENDING,APPROVED,RESTORE_REQUESTED";
-        var (status, actions) = await core.ListActionsAsync(wanted, ct).ConfigureAwait(false);
-        if (status != CoreStatus.Ok)
+        // The core answers with the newest 100. What you decided is asked for apart from what is still undecided:
+        // undecided files stay on the list for good, and a hundred of them would hide an older one you approved.
+        foreach (var wanted in mode == "off" ? ["RESTORE_REQUESTED"] : new[] { "APPROVED,RESTORE_REQUESTED", "PENDING" })
         {
-            return;
-        }
+            var (status, actions) = await core.ListActionsAsync(wanted, ct).ConfigureAwait(false);
+            if (status != CoreStatus.Ok)
+            {
+                return;
+            }
 
+            await HandleAsync(actions, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandleAsync(IReadOnlyList<ActionInfo> actions, CancellationToken ct)
+    {
         foreach (var action in actions.OrderBy(a => a.State))
         {
             ct.ThrowIfCancellationRequested();
