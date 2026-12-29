@@ -127,7 +127,9 @@ def _reaches_out(text: str) -> bool:
 
 def analyze(sources: list[str], st: contentscan._State) -> None:  # noqa: SLF001
     """Add what the macro's code gives away to `st` (see the module text)."""
-    text = "\n".join(sources)[:MAX_VBA_CHARS]
+    text = "\n".join(sources)
+    st.truncated = st.truncated or len(text) > MAX_VBA_CHARS
+    text = text[:MAX_VBA_CHARS]
     if not text.strip():
         return
     try:

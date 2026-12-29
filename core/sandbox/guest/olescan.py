@@ -13,7 +13,14 @@ from typing import Any
 
 import contentscan
 import vbaanalyze
-from limits import MAX_CONTENT_BYTES, MAX_OLE_STREAMS, MAX_VBA_CHARS
+from limits import (
+    MAX_CONTENT_BYTES,
+    MAX_CONTENT_CHARS,
+    MAX_OLE_STREAMS,
+    MAX_VBA_CHARS,
+    MAX_VBA_MODULES,
+    MAX_VBA_TOTAL,
+)
 
 _END = 0xFFFFFFFE
 _FREE = 0xFFFFFFFF
@@ -36,6 +43,7 @@ class _Cfb:
         if data[:8] != b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" or len(data) < 512:
             raise ValueError("not a compound file")
         self.data = data
+        self.cut = False  # a limit or damage: some stream was not read, or not whole
         shift, mini_shift = struct.unpack_from("<HH", data, 30)
         if shift not in (9, 12) or mini_shift != 6:
             raise ValueError("odd sector sizes")
@@ -65,9 +73,9 @@ class _Cfb:
     def _sector(self, sid: int) -> bytes:
         start = (sid + 1) * self.size
         block = self.data[start : start + self.size]
-        if len(block) < self.size:
+        if not block:
             raise ValueError("sector past the end")
-        return block
+        return block.ljust(self.size, b"\0")  # many programs do not fill up the last sector
 
     def _chain(self, start: int, limit: int) -> bytes:
         out: list[bytes] = []
@@ -84,6 +92,7 @@ class _Cfb:
                 break
             total += self.size
             sid = self.fat[sid]
+        self.cut = self.cut or (sid != _END and total < limit)
         return b"".join(out)[:limit]
 
     def _mini_chain(self, start: int, size: int) -> bytes:
@@ -117,32 +126,31 @@ class _Cfb:
             return {}
         root = entries[0]
         self.ministream = self._chain(root[5], min(root[6], _MAX_TOTAL))
-        out: dict[str, bytes] = {}
-        budget = _MAX_TOTAL
-
-        def walk(index: int, prefix: str, depth: int) -> None:
-            nonlocal budget
-            if index >= len(entries) or index in visited or depth > 40 or budget <= 0:
-                return
+        found: list[tuple[str, int, int]] = []
+        visited = {0}
+        todo = [(root[4], "")]
+        while todo:
+            index, prefix = todo.pop()
+            if index >= len(entries) or index in visited:
+                continue
             visited.add(index)
             name, kind, left, right, child, start, size = entries[index]
-            walk(left, prefix, depth + 1)
-            path = f"{prefix}{name}"
+            path = prefix + name
             if kind == 2:
-                size = min(size, _MAX_STREAM, budget)
-                body = (
-                    self._mini_chain(start, size)
-                    if size < self.cutoff
-                    else self._chain(start, size)
-                )
-                out[path] = body
-                budget -= len(body)
+                found.append((path, start, size))
             elif kind == 1:
-                walk(child, path + "/", depth + 1)
-            walk(right, prefix, depth + 1)
-
-        visited: set[int] = {0}
-        walk(root[4], "", 0)
+                todo.append((child, path[-200:] + "/"))
+            todo += [(right, prefix), (left, prefix)]
+        self.cut = self.cut or len(raw) >= 128 * MAX_OLE_STREAMS
+        # macros first: no other stream may use up the budget before them
+        out: dict[str, bytes] = {}
+        budget = _MAX_TOTAL
+        for path, start, size in sorted(found, key=lambda f: "vba/" not in f[0].lower()):
+            take = min(size, _MAX_STREAM, budget)
+            self.cut = self.cut or take < size
+            read = self._mini_chain if size < self.cutoff else self._chain
+            out[path] = read(start, take) if take else b""
+            budget -= len(out[path])
         return out
 
 
@@ -188,16 +196,13 @@ def ovba_decompress(buf: bytes) -> bytes:
     return bytes(out)
 
 
-def _vba_modules(streams: dict[str, bytes]) -> list[tuple[str, int]]:
-    """Module stream names and where their source starts, from the project's `dir` stream."""
-    for path, body in streams.items():
-        if path.lower().endswith("vba/dir"):
-            directory = ovba_decompress(body)
-            break
-    else:
-        return []
-    modules: list[tuple[str, int]] = []
-    pos, stream_name = 0, ""
+def _listed(directory: bytes) -> list[tuple[list[str], int]]:
+    """The modules in a project's `dir` stream: the names of the stream a module is in, and where
+    its source starts. The name is there twice: in the code page of the computer that wrote it, and
+    in Unicode, the only one that matches the stream when it is not Latin (a Russian Excel calls
+    ThisWorkbook by a Russian name)."""
+    modules: list[tuple[list[str], int]] = []
+    pos, names = 0, [""]
     while pos + 6 <= len(directory):
         record, size = struct.unpack_from("<HI", directory, pos)
         pos += 6
@@ -206,10 +211,48 @@ def _vba_modules(streams: dict[str, bytes]) -> list[tuple[str, int]]:
         body = directory[pos : pos + size]
         pos += size
         if record == 0x001A:
-            stream_name = body.decode("cp1252", "replace")
-        elif record == 0x0031 and len(body) == 4 and stream_name:
-            modules.append((stream_name, struct.unpack("<I", body)[0]))
-    return modules[:100]
+            names = [body.decode("cp1252", "replace").lower()]
+        elif record == 0x0032:
+            names.append(body.decode("utf-16-le", "replace").lower())
+        elif record == 0x0031 and len(body) == 4:
+            modules.append((names, struct.unpack("<I", body)[0]))
+    return modules
+
+
+_SOURCE = b"\x00Attribut\x00e"  # how nearly every compressed source begins, after three bytes
+
+
+def _vba_modules(streams: dict[str, bytes]) -> tuple[list[tuple[bytes, str]], bool]:
+    """The compiled part and the source of every module, of every project in the file, and whether
+    any was left out. A module that no list names, or names with a wrong place, is found by how a
+    source begins: a harmless second project or a damaged list must not hide the real one."""
+    by_name = {path.lower(): body for path, body in streams.items()}
+    start: dict[str, int] = {}
+    for path, body in by_name.items():
+        if path.endswith("vba/dir"):
+            for names, offset in _listed(ovba_decompress(body)):
+                for name in names:
+                    if name and path[:-3] + name in by_name:
+                        start.setdefault(path[:-3] + name, offset)
+    for path, body in by_name.items():
+        if "vba/" in path and path not in start and _SOURCE in body:
+            start[path] = body.rfind(_SOURCE) - 3
+    modules: list[tuple[bytes, str]] = []
+    left = MAX_VBA_TOTAL
+    # small ones first, so that padding cannot use up what may be read
+    for path in sorted(start, key=lambda p: len(by_name[p]) - start[p]):
+        body, offset = by_name[path], start[path]
+        if left <= 0 or len(modules) >= MAX_VBA_MODULES:
+            return modules, True
+        source = ovba_decompress(body[offset:])
+        if not source.strip() and _SOURCE in body:
+            offset = body.rfind(_SOURCE) - 3
+            source = ovba_decompress(body[offset:])
+        text = source.decode("cp1252", "replace")[:MAX_VBA_CHARS]
+        left -= len(text)
+        modules.append((body[:offset], text))
+    # what runs by itself first: only so much source is read as one program
+    return sorted(modules, key=lambda m: not _AUTOEXEC.search(m[1])), False
 
 
 # ---- compiled code that does not match the source (VBA stomping) -------------------------------
@@ -220,28 +263,28 @@ _PCODE_HIT = re.compile(
 )
 
 
-def _pcode_checks(pcode: bytes, source: str, st: Any) -> None:
+def _pcode_checks(pcode: bytes, source: str, st: Any) -> list[str]:
     """A module is stored twice: as source text and as compiled "p-code" that Office runs when its
     version matches. An attacker can keep harmless source and ship different p-code ("stomping"), or
     ship no source at all. Neither can be seen by reading the source, so the compiled part's text is
     compared with it: a command word the compiled part contains and the source does not, or a
     large compiled part with an empty source, is reported (and what the compiled part says is
-    searched)."""
+    returned, to be searched)."""
     code = "\n".join(
         line for line in source.splitlines() if not line.strip().lower().startswith("attribute ")
     ).strip()
     low = code.lower()
-    stomped = 0
+    said: dict[str, None] = {}
     for m in _PCODE_RUN.finditer(pcode[:200_000]):
         run = m.group(0).decode("ascii")
         hit = _PCODE_HIT.search(run)
         if hit and hit.group(0).lower() not in low:
-            stomped += 1
-            contentscan._scan_text(run, st, 1)  # noqa: SLF001
+            said[run] = None
     if len(pcode) >= 1500 and not code:
         st.add("vba_pcode_only")
-    if stomped and code:
-        st.add("vba_stomped", min(stomped, 10))
+    if said and code:
+        st.add("vba_stomped", min(len(said), 10))
+    return list(said)
 
 
 # ---- Excel 4.0 (XLM) macro sheets in the old binary format --------------------------------------
@@ -278,25 +321,20 @@ def macro_sources(data: bytes) -> list[str]:
     not this scanner: the local model). Empty when there is none."""
     try:
         streams = _Cfb(data).streams()
-    except (ValueError, struct.error, IndexError, RecursionError):
+    except (ValueError, struct.error, IndexError):
         return []
-    out: list[str] = []
-    for stream_name, offset in _vba_modules(streams):
-        body = next(
-            (b for p, b in streams.items() if p.lower().endswith("vba/" + stream_name.lower())), b""
-        )
-        source = ovba_decompress(body[offset:]).decode("cp1252", "replace")[:MAX_VBA_CHARS]
-        if source.strip():
-            out.append(source)
-    return out
+    return [source for _, source in _vba_modules(streams)[0] if source.strip()]
 
 
 def scan_ole(data: bytes) -> dict[str, Any]:
     st = contentscan._State()  # noqa: SLF001
     try:
-        streams = _Cfb(data).streams()
-    except (ValueError, struct.error, IndexError, RecursionError):
+        cfb = _Cfb(data)
+        streams = cfb.streams()
+    except (ValueError, struct.error, IndexError):
+        st.truncated = True
         return _done(data, "ole", st)
+    st.truncated = cfb.cut
     names = [p.lower() for p in streams]
     has_vba = any(
         p.endswith("vba/dir") or "/vba/" in "/" + p or p.startswith("vba/") for p in names
@@ -304,13 +342,11 @@ def scan_ole(data: bytes) -> dict[str, Any]:
     source_found = False
     sources: list[str] = []
     if has_vba:
-        for stream_name, offset in _vba_modules(streams):
-            body = next(
-                (b for p, b in streams.items() if p.lower().endswith("vba/" + stream_name.lower())),
-                b"",
-            )
-            source = ovba_decompress(body[offset:]).decode("cp1252", "replace")[:MAX_VBA_CHARS]
-            _pcode_checks(body[:offset], source, st)
+        modules, cut = _vba_modules(streams)
+        st.truncated = st.truncated or cut
+        said: list[str] = []
+        for pcode, source in modules:
+            said += _pcode_checks(pcode, source, st)
             if not source.strip():
                 continue
             source_found = True
@@ -318,6 +354,8 @@ def scan_ole(data: bytes) -> dict[str, Any]:
             if _AUTOEXEC.search(source):
                 st.add("autoexec", len(_AUTOEXEC.findall(source)))
             contentscan._scan_text(source, st, 0)  # noqa: SLF001
+        if said:
+            contentscan._scan_text("\n".join(said)[:MAX_CONTENT_CHARS], st, 1)  # noqa: SLF001
         if sources:
             vbaanalyze.analyze(sources, st)
     _scan_biff(streams, st)
