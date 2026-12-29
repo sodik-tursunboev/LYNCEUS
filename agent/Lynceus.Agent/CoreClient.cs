@@ -387,6 +387,10 @@ public sealed class CoreClient(HttpClient http, Func<string?> token, bool verify
         }
     }
 
+    /// <summary>Whether the core answers right now, not whether it did a moment ago. Nothing secret is sent to find out.</summary>
+    public async Task<bool> IsUpAsync(CancellationToken ct) =>
+        token() is { Length: > 0 } secret && await ProvesItselfAsync(secret, ct).ConfigureAwait(false);
+
     /// <summary>GET /health?nonce=...: the answer must carry HMAC-SHA256(token, nonce). No token is sent to find out.</summary>
     private async Task<bool> IsTheCoreAsync(string secret, CancellationToken ct)
     {
@@ -395,6 +399,11 @@ public sealed class CoreClient(HttpClient http, Func<string?> token, bool verify
             return true;
         }
 
+        return await ProvesItselfAsync(secret, ct).ConfigureAwait(false);
+    }
+
+    private async Task<bool> ProvesItselfAsync(string secret, CancellationToken ct)
+    {
         var nonce = CoreHttp.NewNonce();
         try
         {
