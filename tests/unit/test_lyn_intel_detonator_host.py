@@ -143,3 +143,11 @@ def test_an_address_grown_by_encoding_still_reaches_the_container(
     runner.detonate(start.url.normalized)
     assert len(sent[0]) < 10_000  # what the container reads: more is cut, and then not JSON
     assert json.loads(sent[0])["url"].startswith("https://quiet-shop.test/?q=%E6%BC%A2")
+
+
+def test_a_page_that_could_not_be_read_says_so_and_is_not_safe() -> None:
+    page = PageReport(status="partial", error="unreadable", http_status=200)
+    verdict = judge(analyze_url("https://quiet-shop.test/"), page).verdict
+    assert verdict.state.value == "UNKNOWN"
+    assert "its content could not be read" in verdict.explanation
+    assert "did not finish loading" not in verdict.explanation

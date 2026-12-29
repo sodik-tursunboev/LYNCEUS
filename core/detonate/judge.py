@@ -93,6 +93,8 @@ def judge(
         signals, evidence = page_signals(start, report)
         signals, evidence = [*signals, *extra[0]], [*evidence, *extra[1]]
         how = " (it did not finish loading)" if report.status == "partial" else ""
+        if report.error == "unreadable":
+            how = " but its content could not be read"
         if report.http_status is not None and report.http_status >= 400:
             how = f" (it answered HTTP {report.http_status})"
         by = " automatically, because its address looked risky" if auto else ""
