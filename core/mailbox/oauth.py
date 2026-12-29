@@ -28,11 +28,13 @@ REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 
 
 class OAuthError(Exception):
-    """A sign-in step failed: denied, state, timeout, scope, token, revoked or network."""
+    """A sign-in step failed: denied, state, timeout, scope, token, revoked or network. `passing`:
+    the endpoint could not be asked or was busy, which says nothing about the permission."""
 
-    def __init__(self, kind: str) -> None:
+    def __init__(self, kind: str, passing: bool = False) -> None:
         super().__init__(kind)
         self.kind = kind
+        self.passing = passing
 
 
 @dataclass(frozen=True)
@@ -192,13 +194,13 @@ def _token_request(
     try:
         r = http.post(url, data=form)
     except httpx.HTTPError:
-        raise OAuthError("network") from None
+        raise OAuthError("network", passing=True) from None
     if r.status_code == 400 and b"invalid_grant" in r.content[:2000]:
         raise OAuthError(
             "revoked"
         )  # revoked, expired (7 days in "Testing"), or the password changed
     if r.status_code != 200 or len(r.content) > 16384:
-        raise OAuthError("token")
+        raise OAuthError("token", passing=r.status_code >= 500 or r.status_code in (408, 429))
     try:
         body = r.json()
         access, expires = str(body["access_token"]), float(body["expires_in"])
@@ -214,7 +216,8 @@ def _token_request(
 
 
 class TokenSource:
-    """A current access token, refreshed a minute before it runs out."""
+    """A current access token, refreshed a minute before it runs out. It lives only as long as the
+    stored sign-in it came from: disconnecting, or connecting another account, counts at once."""
 
     def __init__(
         self, http: httpx.Client, client_id: str, client_secret: str | None,
@@ -232,26 +235,32 @@ class TokenSource:
         self._refresher = refresher  # None: Google's refresh
         self._store = store  # called with a NEW refresh token (Microsoft rotates it on every use)
         self._tokens: Tokens | None = None
+        self._grant: tuple[str | None, ...] = ()  # the stored refresh tokens it belongs to
         self._lock = threading.Lock()
         self.last_error: str | None = None  # "revoked" means the user has to connect again
 
     def __call__(self) -> str:
         with self._lock:
+            refresh = self._refresh()
+            if refresh is None or refresh not in self._grant:
+                self._tokens = None
             if self._tokens is None or self._tokens.expires_at - 60 < self._now():
                 try:
-                    refresh = self._refresh()
                     if refresh is None:
                         raise OAuthError("revoked")
-                    self._tokens = (
+                    new = (
                         self._refresher(refresh)
                         if self._refresher
                         else refresh_access(self._http, self._id, self._secret, refresh, self._now)
                     )
-                    if self._store and self._tokens.refresh_token not in (None, refresh):
-                        self._store(self._tokens.refresh_token)
+                    if self._refresh() != refresh:  # disconnected, or connected anew, meanwhile
+                        raise OAuthError("token", passing=True)
+                    self._tokens, self._grant = new, (refresh, new.refresh_token)
+                    if self._store and new.refresh_token not in (None, refresh):
+                        self._store(new.refresh_token)
                 except OAuthError as e:
                     self.last_error = e.kind
-                    raise GmailError("auth") from None
+                    raise GmailError("network" if e.passing else "auth") from None
                 self.last_error = None
             return self._tokens.access_token
 
