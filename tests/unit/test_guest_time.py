@@ -19,14 +19,19 @@ import vbaanalyze
 import vbaeval
 import xlmscan
 
-LIMIT = 5.0  # seconds of this process's own CPU time: the slowest case takes well under two
+from core.email.engine import INSPECT_LIMITS, SANDBOX_LIMITS
+
+# Seconds of this process's own CPU time: half of what the sandbox allows for a message, and for a
+# file. The slowest case takes three on a desktop, and six on a hosted Windows runner.
+LIMIT = SANDBOX_LIMITS.cpu_seconds / 2
+FILE_LIMIT = INSPECT_LIMITS.cpu_seconds / 2
 
 
-def quick(work: Callable[[], object]) -> object:
+def quick(work: Callable[[], object], limit: float = LIMIT) -> object:
     start = time.process_time()
     out = work()
     spent = time.process_time() - start
-    assert spent < LIMIT, f"{spent:.1f} s"
+    assert spent < limit, f"{spent:.1f} s"
     return out
 
 
@@ -205,5 +210,5 @@ def test_a_flood_of_empty_parts_does_not_cost_the_first_ones() -> None:
 @pytest.mark.parametrize("pack", [gzip.compress, bz2.compress, lzma.compress])
 def test_many_padded_streams_in_a_large_file_cost_no_time(pack: Callable[[bytes], bytes]) -> None:
     padded = (pack(b"") + bytes(4)) * 999 + pack(b"MZ" + bytes(100))
-    found = quick(lambda: archives.scan_archive(padded + b"\x01" * (15 << 20)))
+    found = quick(lambda: archives.scan_archive(padded + b"\x01" * (15 << 20)), FILE_LIMIT)
     assert isinstance(found, dict) and "exe" in str(found)  # the last stream is still read

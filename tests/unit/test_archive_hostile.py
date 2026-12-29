@@ -14,7 +14,7 @@ import deephelp as d
 import filehelp as fh
 import filescan
 import pytest
-from test_guest_time import quick
+from test_guest_time import FILE_LIMIT, quick
 
 SCRIPT = d.VBS_DROPPER.encode()
 ZIP = fh.make_zip({"a.vbs": SCRIPT})
@@ -22,7 +22,7 @@ CENTRAL, LOCAL = ZIP.rfind(b"PK\x01\x02"), ZIP.find(b"PK\x03\x04")
 
 
 def scan(data: bytes) -> dict[str, Any]:
-    found = quick(lambda: filescan.inspect_data(data))
+    found = quick(lambda: filescan.inspect_data(data), FILE_LIMIT)
     assert isinstance(found, dict)
     return found
 

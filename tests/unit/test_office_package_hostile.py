@@ -8,7 +8,7 @@ from typing import Any
 import deephelp as d
 import filescan
 import pytest
-from test_guest_time import quick
+from test_guest_time import FILE_LIMIT, quick
 
 URL = "http://evil.test/t.dotm"
 RELS = d.rels(("attachedTemplate", URL, True))
@@ -16,7 +16,7 @@ PART = "word/_rels/settings.xml.rels"
 
 
 def scan(data: bytes) -> dict[str, Any]:
-    found = quick(lambda: filescan.inspect_data(data))
+    found = quick(lambda: filescan.inspect_data(data), FILE_LIMIT)
     assert isinstance(found, dict) and found["kind"] == "archive"
     return found
 
