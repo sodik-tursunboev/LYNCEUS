@@ -106,26 +106,26 @@ def run(task: str, extra: list[str]) -> int:
     return 0
 
 
+def _names(*args: str) -> list[str]:
+    """File names from git, exactly as they are: without -z git quotes a name that is not ASCII, and
+    the scan would look for a file that does not exist."""
+    out = subprocess.run(["git", *args, "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+    return [os.fsdecode(name) for name in out.split(b"\0") if name]
+
+
 def precommit() -> int:
     """Lint the tree, then secret-scan the staged files. Called by .githooks/pre-commit."""
     if rc := run("lint", []):
         return rc
-    staged = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACM"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
+    # everything but deletions; a renamed file counts as new, it may have been changed too
+    staged = _names("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d")
     files = [f for f in staged if not f.startswith(_SCAN_SKIP)]
     return run("secrets", files) if files else 0
 
 
 def scan_all() -> int:
     """Secret-scan every tracked file, with the same skips as the hook (CI uses this)."""
-    tracked = subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
-    ).stdout.splitlines()
+    tracked = _names("ls-files")
     files = [f for f in tracked if not f.startswith(_SCAN_SKIP)]
     rc = 0
     for i in range(0, len(files), 200):  # Windows caps a command line at 32,767 characters

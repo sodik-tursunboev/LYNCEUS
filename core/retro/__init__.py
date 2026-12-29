@@ -73,8 +73,12 @@ def _stored(engine: Engine, since: datetime) -> list[_Seen]:
         .where(db.Event.observed_at >= since)
     )
     with engine.connect() as c:
-        rows = [(*r[:3], _utc(r[3]), r[4], r[5]) for q in (page, link) for r in c.execute(q)]
-    return sorted(rows, key=lambda r: r[3])
+        rows: list[_Seen] = [
+            (sha, tag, sealed, _utc(seen_at), verdict_id, state)
+            for q in (page, link)
+            for sha, tag, sealed, seen_at, verdict_id, state in c.execute(q)
+        ]
+    return sorted(rows, key=lambda r: r[3])  # by time alone: a tie never compares a missing host
 
 
 def raise_alerts(

@@ -3,9 +3,13 @@
 What is sealed: an artifact's host, a rule's description, an evidence summary and a verdict's
 explanation (they name hosts, e.g. "PayPal lookalike (paypa1.com)"), and a domain's name. Sealed
 text is `h1:` + the DPAPI blob in base64, readable only by this Windows user on this computer: a
-copied database, a backup or another account sees neither the sites nor anything a list of popular
-sites could reverse. Lookups and grouping use a keyed hash (HMAC-SHA-256) whose key is itself kept
-under DPAPI in the data folder (`hostkey.dpapi`).
+copied database, a backup or another account does not see the names. Lookups and grouping use a
+keyed hash (HMAC-SHA-256) whose key is itself kept under DPAPI in the data folder (`hostkey.dpapi`).
+
+Not covered: the SHA-256 of a whole address (`artifacts.sha256`, `extracted_urls.url_sha256`) has no
+key, because the threat feeds are matched against it. Someone holding a copy of the database can
+hash an address they guess, such as the front page of each site on a list, and see whether it is
+there. An address with anything unguessable in it stays hidden.
 
 Text written before sealing is read as it is (`reveal` passes it through) until
 `python -m core.db.hosts seal-existing` (or the core at start) seals it. Audit rows are append-only,

@@ -16,17 +16,21 @@ from urllib.parse import urlsplit
 
 REDACTED = "[REDACTED]"
 
-_URL = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s\"'<>]+")
-# The key may carry a prefix (refresh_token, client_secret, LYNCEUS_API_TOKEN, POSTGRES_PASSWORD)
-# and may be quoted (JSON): a word boundary alone would let `refresh_token=...` through.
+# Bounded and without a leading `.*?`: a long run of letters and dots must not make this slow (the
+# formatter runs under the logging lock, so one slow line stops every thread that logs).
+_URL = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]{0,30}://[^\s\"'<>]+")
+# The key may carry a prefix (refresh_token, client_secret, LYNCEUS_API_TOKEN, POSTGRES_PASSWORD),
+# so only its end is matched, and it may be quoted, as in JSON or a printed Python dict. A quoted
+# value is taken whole, spaces included.
 _KV = re.compile(
-    r"(?i)\b([\w.\-]*?(?:password|passwd|pwd|secret|token|api[_-]?key|authorization))"
-    r"(\"?\s*[=:]\s*\"?)([^\s\",;&]+)"
+    r"(?i)(password|passwd|pwd|secret|token|api[_-]?key|auth[_-]?key|authorization|cookie)"
+    r"([\"']?\s{0,8}[=:]\s{0,8})"
+    r"(b?\"(?:[^\"\\]|\\.)*\"?|b?'(?:[^'\\]|\\.)*'?|[^\s\"',;&]+)"
 )
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=\-]{8,}")
 # Substring match on purpose: over-redacting `passed` is cheaper than leaking `passwd`.
 _SENSITIVE_KEY = re.compile(
-    r"(?i)pass|pwd|secret|token|api[_-]?key|authoriz|cookie|credential|session|private[_-]?key"
+    r"(?i)pass|pwd|secret|token|(?:api|auth)[_-]?key|authoriz|cookie|credential|session|private[_-]?key"
     r"|database_url|dsn"
 )
 
@@ -40,10 +44,16 @@ def _url_stub(m: re.Match[str]) -> str:
     return f"url[host={host} sha={hashlib.sha256(url.encode()).hexdigest()[:12]}]"
 
 
+def _kv_stub(m: re.Match[str]) -> str:
+    value = m.group(3).removeprefix("b")
+    quote = value[0] if value[:1] in ('"', "'") else ""
+    return f"{m.group(1)}{m.group(2)}{quote}{REDACTED}{quote}"
+
+
 def redact_text(text: str) -> str:
     text = _URL.sub(_url_stub, text)
     text = _BEARER.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
-    return _KV.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
+    return _KV.sub(_kv_stub, text)
 
 
 def redact_value(value: Any, key: str = "") -> Any:
@@ -90,3 +100,8 @@ def configure(level: str = "INFO", stream: IO[str] | None = None) -> None:
     handler.setFormatter(RedactingJsonFormatter())
     root.addHandler(handler)
     root.setLevel(level.upper())
+    # uvicorn prints unhandled errors, traceback and message, through a handler of its own that
+    # redacts nothing: send them here instead. (Its access log stays as the command line set it.)
+    for name in ("uvicorn", "uvicorn.error"):
+        server = logging.getLogger(name)
+        server.handlers, server.propagate = [], True
