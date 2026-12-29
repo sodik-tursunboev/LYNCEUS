@@ -10,6 +10,7 @@ posts to another site or to a Telegram bot.
 import hashlib
 import re
 import tomllib
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
@@ -30,6 +31,8 @@ EVASION = "T1497"  # Virtualization/Sandbox Evasion
 # navigator.webdriver, heavy decoding, right-click blocking and the word "devtools" are as common
 # on legitimate pages.
 _STRONG_MARKERS = frozenset({"devtools_trap", "key_block", "decoded_writer"})
+# invisible too, but marks rather than format characters: joiner, variation selectors
+_SELECTORS = frozenset(map(chr, (0x034F, *range(0xFE00, 0xFE10))))
 _EMAILISH = re.compile(r"e-?mail|login|user|account|phone|identifier|loginfmt|userid|username")
 # A payment-card number field (by autocomplete, name, id or placeholder), and the card's parts.
 _CARD_NUMBER = re.compile(
@@ -101,6 +104,16 @@ def rule(rule_id: str, category: str, attack: str = CREDENTIAL_PHISH) -> Callabl
 
 
 # ---- facts the rules share ---------------------------------------------------------------------
+def _read_as(text: str) -> tuple[str, ...]:
+    """What a person reads: without characters that show nothing (a soft hyphen inside a brand's
+    name), and also with styled letters (full width, mathematical) as plain ones. Both are tried,
+    because the second turns the sign in "Microsoft(TM)" into letters of the word before it."""
+    seen = "".join(
+        c for c in text.lower() if unicodedata.category(c) != "Cf" and c not in _SELECTORS
+    )
+    return tuple(dict.fromkeys((seen, unicodedata.normalize("NFKC", seen).lower())))
+
+
 def has_password(r: PageReport) -> bool:
     return any(f.type == "password" for f in r.fields())
 
@@ -123,8 +136,8 @@ def asks_credentials(r: PageReport) -> bool:
         f.type == "email" or (f.type in ("text", "tel", "") and _EMAILISH.search(f.hint))
         for f in r.fields()
     )
-    words = f"{r.title} {' '.join(r.headings)}".lower()  # what the page says it is, not its body
-    return account and any(w in words for w in lists()["sign_in_words"])
+    said = _read_as(f"{r.title} {' '.join(r.headings)}")  # what the page says it is, not its body
+    return account and any(w in words for w in lists()["sign_in_words"] for words in said)
 
 
 def claimed_brand(r: PageReport) -> tuple[Brand, str] | None:
@@ -132,14 +145,16 @@ def claimed_brand(r: PageReport) -> tuple[Brand, str] | None:
     to sign in with ("Continue with Google"). Logos are not used: payment marks, app-store badges
     and social icons are on every page (D1 dev half: 40 logo claims on legitimate pages, 8 on
     phishing pages)."""
-    places = (("title", [r.title]), ("heading", r.headings))
+    places = (
+        ("title", _read_as(r.title)),
+        ("heading", [t for h in r.headings for t in _read_as(h)]),
+    )
     mention = "|".join(lists()["brand_mentions"])
     for b in page_brands():
         for term in b.terms:
             rx = re.compile(rf"(?<![a-z0-9-]){re.escape(term)}(?![a-z0-9-])")
             for where, texts in places:
-                for text in texts:
-                    low = text.lower()
+                for low in texts:
                     for m in rx.finditer(low):
                         if re.search(
                             rf"\b(?:{mention})\s*$", low[max(0, m.start() - 16) : m.start()]
