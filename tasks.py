@@ -115,10 +115,14 @@ def _names(*args: str) -> list[str]:
 
 def precommit() -> int:
     """Lint the tree, then secret-scan the staged files. Called by .githooks/pre-commit."""
-    if rc := run("lint", []):
-        return rc
     # everything but deletions; a renamed file counts as new, it may have been changed too
     staged = _names("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d")
+    if half := sorted(set(staged) & set(_names("diff", "--name-only"))):
+        # the checks read the files on disk: what is staged could hold a secret they never see
+        print("staged, but changed again since; stage or undo the rest first:", *half, sep="\n  ")
+        return 1
+    if rc := run("lint", []):
+        return rc
     files = [f for f in staged if not f.startswith(_SCAN_SKIP)]
     return run("secrets", files) if files else 0
 

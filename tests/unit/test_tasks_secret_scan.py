@@ -48,3 +48,12 @@ def test_renamed_and_non_ascii_files_are_scanned(
     names = scanned(monkeypatch, call)
     assert names == {"new.py", "caf\u00e9 menu.py"}
     assert all((repo / name).is_file() for name in names)
+
+
+def test_a_file_changed_after_it_was_staged_stops_the_commit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / "new.py").write_text("the staged text held a secret, this one does not\n", "utf-8")
+    monkeypatch.setattr(tasks, "run", lambda task, extra: 0)
+    assert tasks.main(["precommit"]) == 1
+    assert "new.py" in capsys.readouterr().out

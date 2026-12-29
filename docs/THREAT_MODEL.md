@@ -104,7 +104,7 @@ The new doors (native-messaging protocol, pipe, response routes, console route) 
 |---|---|---|
 | A console tab, its history or a page reading its storage is used to act as the agent or the policy | one bearer token everywhere, the actor taken from a header | the console holds a session of its own, always the actor `user`; `--open-console` passes a one-time code (60 s); the agent's token never reaches the browser |
 | Someone with the database login rewrites history | audit append-only by convention | a trigger refuses UPDATE, DELETE and TRUNCATE (dropping it is a visible schema change) |
-| A copied database, backup or another account reveals which sites you visited or received | hosts in plain text in several tables | sealed with DPAPI for your user; lookups by keyed hash (ADR-007). Older audit rows keep what they named |
+| A copied database, backup or another account reveals which sites you visited or received | hosts in plain text in several tables | sealed with DPAPI for your user; lookups by keyed hash (ADR-007). Older audit rows keep what they named; whole addresses are hashed without a key, so a guessed page can be confirmed |
 | An IANA bootstrap entry or DNS answer steers the RDAP lookup to this machine or the local network | name checked, address not | every resolved address must be public, and the connection goes to that address |
 | Secrets read from a copied `.env` | plain text | DPAPI store (`python -m core.secrets`); `.env` values still work and are named at start |
 | A changed package on the index ends up installed | lower bounds only | `pylock.toml`, hashes required, wheels only |

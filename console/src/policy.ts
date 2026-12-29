@@ -88,6 +88,7 @@ const REASONS: Record<string, string> = {
   no_record: "There is no quarantine record for it.",
   payload_missing: "The quarantined copy is missing.",
   payload_changed: "The quarantined copy no longer matches what was judged.",
+  key_unavailable: "This Windows user cannot unlock the quarantined copy.",
   folder_missing: "The folder it came from no longer exists.",
   name_taken: "Its old name is in use.",
 };
