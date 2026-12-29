@@ -45,13 +45,15 @@ export interface FakeBrowser extends Browser {
   rules: chrome.declarativeNetRequest.Rule[];
   removed: number[];
   failRules: boolean;
+  replaced: Array<{ tabId: number; url: string }>;
 }
 
 export function fakeBrowser(): FakeBrowser {
   const b: FakeBrowser = {
-    tabs: [], badges: [], rules: [], removed: [], failRules: false,
+    tabs: [], badges: [], rules: [], removed: [], failRules: false, replaced: [],
     getURL: (path) => `chrome-extension://testid/${path}`,
     updateTab: async (tabId, url) => void b.tabs.push({ tabId, url }),
+    replaceTab: async (tabId, url) => void b.replaced.push({ tabId, url }),
     setBadge: (text, _color, title) => void b.badges.push({ text, title }),
     sessionRuleIds: async () => b.rules.map((r) => r.id),
     updateSessionRules: async (change) => {

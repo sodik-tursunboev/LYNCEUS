@@ -8,6 +8,8 @@ export const MAX_RULES = 500;
 export interface Browser {
   getURL(path: string): string;
   updateTab(tabId: number, url: string): Promise<unknown>;
+  /** Open `url` in a new tab in the place of this one and close this one, whatever its page says. */
+  replaceTab(tabId: number, url: string): Promise<unknown>;
   setBadge(text: string, color: string, title: string): void;
   sessionRuleIds(): Promise<number[]>;
   updateSessionRules(change: { addRules?: chrome.declarativeNetRequest.Rule[]; removeRuleIds?: number[] }): Promise<void>;
@@ -29,7 +31,12 @@ interface Tab {
   entries?: number;
   /** The state of our warning page, once it is in the tab or on its way and nothing else has started since. */
   warned?: string | null;
+  /** True while our warning page is what the tab shows (or a new tab is taking its place). */
+  covered?: boolean;
 }
+
+/** How long the warning page gets to appear. It is a local file, so a second is long. */
+const APPEARS_MS = 1000;
 
 /** Runs `run` once after `ms`. Tests give it a fake clock. */
 export type Later = (run: () => Promise<void>, ms: number) => void;
@@ -97,6 +104,7 @@ export class Guard {
     const warning = d.url.startsWith(`${this.browser.getURL("warning.html")}?`) ? new URL(d.url).searchParams : null;
     tab.shown = warning?.get("u") ?? d.url;
     tab.entries = warning ? entriesBehind(warning) + 1 : 1;
+    tab.covered = warning !== null;
     if (warning) tab.warned = warning.get("s");
   }
 
@@ -181,7 +189,20 @@ export class Guard {
       if (tab) tab.warned = state;
       const behind = tab?.shown === url ? (tab.entries ?? 0) : 0;
       await this.browser.updateTab(tabId, this.warningUrl(url, key, state, behind)).catch(() => void delete tab?.warned);
+      this.later(() => this.insist(tabId, url, key, state), APPEARS_MS);
     }
+  }
+
+  /**
+   * A page can call off the move to the warning page: by starting navigations of its own in a loop, or
+   * with a "Leave site?" prompt. If the bad page is still what the tab shows, the whole tab is replaced.
+   */
+  private async insist(tabId: number, url: string, key: string, state: State): Promise<void> {
+    if (await this.overrides.active(key)) return;
+    const tab = this.tabs.get(tabId);
+    if (!tab || tab.shown !== url || tab.covered) return;
+    tab.covered = true;
+    await this.browser.replaceTab(tabId, this.warningUrl(url, key, state)).catch(() => void delete tab.covered);
   }
 
   /**

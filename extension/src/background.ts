@@ -19,6 +19,12 @@ guard = new Guard(
   {
     getURL: (path) => chrome.runtime.getURL(path),
     updateTab: (tabId, url) => chrome.tabs.update(tabId, { url }),
+    replaceTab: async (tabId, url) => {
+      const { index, windowId, active } = await chrome.tabs.get(tabId);
+      await chrome.tabs.create({ url, index, windowId, active });
+      const asleep = await chrome.tabs.discard(tabId).catch(() => undefined); // a discarded page runs nothing, so it cannot object to being closed
+      await chrome.tabs.remove(asleep?.id ?? tabId);
+    },
     setBadge: (text, color, title) => {
       void chrome.action.setBadgeText({ text });
       void chrome.action.setBadgeBackgroundColor({ color });
