@@ -61,13 +61,20 @@ def _headers(msg: Any, name: str) -> list[str]:
 
 
 def _addresses(values: list[str]) -> list[dict[str, str]]:
-    out = []
-    for display, addr in getaddresses(values)[:MAX_ADDRS]:
+    """Names and addresses. A name whose address cannot be read is still what the reader sees: it is
+    kept, without an address, after the ones that have one."""
+    found = getaddresses(values)
+    if not any(name or addr for name, addr in found):  # malformed: take the names, trust no address
+        found = [(name, "") for name, _ in getaddresses(values, strict=False)]
+    out, bare = [], []
+    for display, addr in found[:MAX_ADDRS]:
         addr = addr.strip()
         if "@" in addr:
             domain = addr.rpartition("@")[2].strip(" >").lower()
             out.append({"name": _words(display)[:200], "addr": addr[:320], "domain": domain[:255]})
-    return out
+        elif name := _words(display or addr)[:200]:
+            bare.append({"name": name, "addr": "", "domain": ""})
+    return out + bare
 
 
 def _auth(msg: Any) -> dict[str, Any]:

@@ -1,5 +1,6 @@
 """What the headers of a message say must reach the rules, whatever the sender puts beside it."""
 
+import mailparse
 import pytest
 from limits import MAX_HTML_CHARS
 from mailhelp import eml, parsed
@@ -74,3 +75,12 @@ def test_a_page_that_is_cut_says_so() -> None:
     scan = parsed(eml(html=html))
     assert scan.links == [] and "part_bytes" in scan.limits_hit
     assert parsed(eml(html="<p>" + link)).limits_hit == []
+
+
+@pytest.mark.parametrize(
+    "sender", ["PayPal <s@paypal.com:80.evil.test>", "PayPal", "PayPal <>", '"PayPal" <support>']
+)
+def test_a_sender_without_a_readable_address_keeps_its_name(sender: str) -> None:
+    got = mailparse.scan(raw(From=sender))["headers"]["from"]
+    assert [a["name"] for a in got] == ["PayPal"] and got[0]["domain"] in ("", "80.evil.test")
+    assert parsed(raw(From=sender)).headers.from_[0].name == "PayPal"
