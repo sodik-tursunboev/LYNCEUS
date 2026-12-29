@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false # nothing here pushes: the token does not stay on disk for the steps below
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12" # the declared floor; local dev runs newer
@@ -35,8 +37,12 @@ jobs:
   windows:
     runs-on: windows-latest
     continue-on-error: true
+    # PowerShell steps report only their last command's exit code: without the first line of each, a failing
+    # `npm test` followed by a build that works would look green.
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false # nothing here pushes: the token does not stay on disk for the steps below
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
@@ -49,12 +55,14 @@ jobs:
       - name: Python dependencies and the parser sandbox
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           python -m venv .venv
           .\.venv\Scripts\python.exe tasks.py deps
           .\.venv\Scripts\python.exe tasks.py sandbox
       - name: "Python lint and tests (the Postgres tests skip: no database here)"
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           .\.venv\Scripts\python.exe tasks.py lint
           .\.venv\Scripts\python.exe tasks.py test
       - name: Agent (build with warnings as errors, locked restore, tests)
@@ -62,6 +70,7 @@ jobs:
         env:
           CI: "true"
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           dotnet restore agent/Lynceus.slnx
           dotnet build agent/Lynceus.slnx --no-restore
           dotnet test agent/Lynceus.slnx --no-build
@@ -69,6 +78,7 @@ jobs:
         shell: pwsh
         working-directory: extension
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           npm ci --ignore-scripts
           npm run typecheck
           npm test
@@ -77,6 +87,7 @@ jobs:
         shell: pwsh
         working-directory: console
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           npm ci --ignore-scripts
           npm run typecheck
           npm test
