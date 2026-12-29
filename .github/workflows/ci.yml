@@ -66,6 +66,7 @@ jobs:
           .\.venv\Scripts\python.exe tasks.py lint
           .\.venv\Scripts\python.exe tasks.py test
       - name: Agent (build with warnings as errors, locked restore, tests)
+        if: ${{ !cancelled() }}  # one part failing must not hide what the others say
         shell: pwsh
         env:
           CI: "true"
@@ -75,6 +76,7 @@ jobs:
           dotnet build agent/Lynceus.slnx --no-restore
           dotnet test agent/Lynceus.slnx --no-build
       - name: Extension
+        if: ${{ !cancelled() }}  # one part failing must not hide what the others say
         shell: pwsh
         working-directory: extension
         run: |
@@ -84,6 +86,7 @@ jobs:
           npm test
           node build.mjs
       - name: Console
+        if: ${{ !cancelled() }}  # one part failing must not hide what the others say
         shell: pwsh
         working-directory: console
         run: |
