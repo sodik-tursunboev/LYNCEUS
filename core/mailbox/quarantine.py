@@ -51,9 +51,13 @@ class MailQuarantineRunner:
         movers: Mapping[str, Mover],
         interval: float = 5.0,
         clock: Callable[[], float] = time.monotonic,
+        on_restored: Callable[[str, str], None] | None = None,
     ) -> None:
         self._engine, self._movers, self._interval, self._clock = engine, movers, interval, clock
+        self._on_restored = on_restored  # provider and the id the message has now
         self._tries: dict[uuid.UUID, int] = {}
+        # moves done but not yet recorded: Outlook's new id is nowhere else until the commit
+        self._moved: dict[tuple[uuid.UUID, bool], str] = {}
         self._wait_until = 0.0
         self.last_error: str | None = None
         self.handled = 0
@@ -78,7 +82,7 @@ class MailQuarantineRunner:
                 done += self._finish(work.id, restoring, "message_gone")
                 continue
             try:
-                new_ref = (
+                new_ref = self._moved.get((work.id, restoring)) or (
                     mover.restore(work.mail_ref) if restoring else mover.quarantine(work.mail_ref)
                 )
             except GmailError as e:
@@ -94,12 +98,16 @@ class MailQuarantineRunner:
                 log.exception("a mail move failed unexpectedly")
                 done += self._finish(work.id, restoring, "mail_error")
                 continue
+            self._moved[(work.id, restoring)] = new_ref
             self._tries.pop(work.id, None)
             self.last_error = None
             event = Event.RESTORED if restoring else Event.APPLIED
             # the new id (Outlook changes it on a move) is saved in the same commit as the outcome;
             # a restore clears it (the service does that, in the same commit)
             service.transition(self._engine, work.id, event, "core", mail_ref=new_ref)
+            del self._moved[(work.id, restoring)]
+            if restoring and self._on_restored is not None:
+                self._on_restored(work.provider, new_ref)
             self.handled += 1
             done += 1
         return done
