@@ -1,6 +1,7 @@
 """What the headers of a message say must reach the rules, whatever the sender puts beside it."""
 
 import pytest
+from limits import MAX_HTML_CHARS
 from mailhelp import eml, parsed
 
 EVIL = "dmarc=pass@evil.test"
@@ -65,3 +66,11 @@ def test_a_header_in_another_encoding_does_not_stop_the_scan() -> None:
         "cp1251"
     )
     assert parsed(data).headers.from_[0].domain == "evil.test"
+
+
+def test_a_page_that_is_cut_says_so() -> None:
+    link = '<a href="https://evil.test/">x</a>'
+    html = "<p>" + "x " * (MAX_HTML_CHARS // 2) + link
+    scan = parsed(eml(html=html))
+    assert scan.links == [] and "part_bytes" in scan.limits_hit
+    assert parsed(eml(html="<p>" + link)).limits_hit == []

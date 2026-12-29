@@ -297,7 +297,10 @@ def scan(raw: bytes) -> dict[str, Any]:
 
         active: list[str] = []
         if ctype in _HTML_TYPES or magic in ("html", "svg"):
-            for page in (t[:MAX_HTML_CHARS] for t in _texts(data, node.get_content_charset())):
+            for text in _texts(data, node.get_content_charset()):
+                if len(text) > MAX_HTML_CHARS:
+                    hit.add("part_bytes")
+                page = text[:MAX_HTML_CHARS]
                 htmlscan.scan_html(page, path, budget)
                 if magic == "svg" or ctype == "image/svg+xml":
                     active += (a for a in htmlscan.svg_active(page) if a not in active)  # H1 C2
