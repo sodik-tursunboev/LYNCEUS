@@ -38,6 +38,9 @@ from limits import (
 _BIDI = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _AUTH = re.compile(r"\b(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.I)
+# ... and one that stands where a result belongs: first, or right after a ";"
+_AUTH_ENTRY = re.compile(r"(?:^|;)\s*(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.I)
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _AUTH_RESULTS = {"pass", "fail", "softfail", "neutral", "none", "temperror", "permerror", "policy"}
 # Python's own encodings, which no mail client knows (compared by the codec's own name, because
 # Python also accepts "unicode escape" and "idna-")
@@ -79,8 +82,13 @@ def _auth(msg: Any) -> dict[str, Any]:
     }
     if values:
         auth["authserv"] = values[0].split(";", 1)[0].strip()[:255] or None
-        for method, result in _AUTH.findall(values[0]):
-            if auth[method.lower()] is None:
+        # The header repeats the MAIL FROM address, which the sender chose and which may read
+        # "dmarc=pass@...". So results in their proper place count first, and a DMARC failure (there
+        # is one DMARC result) counts wherever it stands.
+        entries = _AUTH_ENTRY.findall(_QUOTED.sub("", values[0]))
+        for method, result in entries + _AUTH.findall(values[0]):
+            failed = method.lower() == "dmarc" and result.lower() == "fail"
+            if auth[method.lower()] is None or failed:
                 auth[method.lower()] = (
                     result.lower() if result.lower() in _AUTH_RESULTS else "unknown"
                 )
