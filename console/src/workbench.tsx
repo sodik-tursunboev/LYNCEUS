@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { ApiError, type Api } from "./api";
 import {
-  ROLE_TEXT, classifyPaste, destination, explainFact, formatBytes, hashRows, relativeTime, rolesPresent, sha256Hex, sizeProblem, sortLinks, sortSignals, urlParts,
+  dropProblem, LIMITS, plainName, ROLE_TEXT, classifyPaste, destination, explainFact, formatBytes, hashRows, relativeTime, rolesPresent, sha256Hex, sizeProblem, sortLinks, sortSignals, urlParts,
 } from "./analysis";
 import { when } from "./format";
 import { Icon, type IconName } from "./Icon";
@@ -119,7 +119,7 @@ export function AnalyzePage({ api }: { api: Api }) {
         <div className="history" aria-label="Analyses in this session">
           <span className="muted"><Icon name="ClockCounterClockwise" size={14} /> This session</span>
           {history.map((h) => (
-            <button key={h.id} type="button" className={`history-item${shown?.id === h.id && showsResult(phase) ? " on" : ""}`} onClick={() => { setShown(h); setPhase((p) => (p.name === "error" ? { name: "idle" } : p)); }} title={h.what}>
+            <button key={h.id} type="button" className={`history-item${shown?.id === h.id && showsResult(phase) ? " on" : ""}`} onClick={() => { setShown(h); setPhase((p) => (p.name === "error" ? { name: "idle" } : p)); }} title={plainName(h.what)}>
               <Icon name={kindIcon(h.result.type)} size={13} />
               <span className="history-what">{shortWhat(h.what)}</span>
               <Badge value={h.result.verdict.state} size="sm" />
@@ -144,7 +144,10 @@ export function AnalyzePage({ api }: { api: Api }) {
   );
 }
 
-const shortWhat = (s: string): string => (s.length > 38 ? `${s.slice(0, 36)}…` : s);
+const shortWhat = (what: string): string => {
+  const s = plainName(what);
+  return s.length > 38 ? `${s.slice(0, 36)}…` : s;
+};
 
 function PrivacyNote({ intel }: { intel: IntelHealth | null }) {
   const outside = intel?.providers ?? [];
@@ -163,6 +166,7 @@ function PrivacyNote({ intel }: { intel: IntelHealth | null }) {
 function UrlIntake({ busy, onRun, onSwitch }: { busy: boolean; onRun: (url: string) => void; onSwitch: (m: Mode) => void }) {
   const [value, setValue] = useState("");
   const kind = classifyPaste(value);
+  const tooLong = value.trim().length > LIMITS.url;
   const go = () => { if (!busy && value.trim() && kind !== "email") onRun(value.trim()); };
   const key = (e: KeyboardEvent<HTMLInputElement>) => { if (e.key === "Enter") go(); };
   return (
@@ -172,12 +176,13 @@ function UrlIntake({ busy, onRun, onSwitch }: { busy: boolean; onRun: (url: stri
         <input
           className="url-input mono" type="text" inputMode="url" spellCheck={false} autoComplete="off" autoCapitalize="off" data-search
           placeholder="https://… paste a link exactly as you received it" aria-label="Link to analyze" value={value}
-          maxLength={8192} onChange={(e) => setValue(e.target.value)} onKeyDown={key} disabled={busy}
+          onChange={(e) => setValue(e.target.value)} onKeyDown={key} disabled={busy}
         />
         <button type="button" className="btn primary big" disabled={busy || !value.trim() || kind === "email"} onClick={go}>
           <Icon name="MagnifyingGlass" size={17} />Analyze
         </button>
       </div>
+      {tooLong ? <p className="hint"><Icon name="Info" weight="duotone" size={15} />This link is longer than Lynceus reads ({LIMITS.url} characters). Padding a link is a way to hide where it goes.</p> : null}
       {kind === "email" ? (
         <p className="hint">
           <Icon name="Info" weight="duotone" size={15} />That looks like the source of an email, not a link.
@@ -197,17 +202,18 @@ function UrlIntake({ busy, onRun, onSwitch }: { busy: boolean; onRun: (url: stri
 }
 
 function DropZone({ title, hint, accept, busy, onFile, problem }: {
-  title: string; hint: string; accept?: string; busy: boolean; onFile: (f: File) => void; problem: (f: File) => string | null;
+  title: string; hint: string; accept?: string; busy: boolean; onFile: (name: string, bytes: ArrayBuffer) => void; problem: (f: File) => string | null;
 }) {
   const [over, setOver] = useState(false);
   const [complaint, setComplaint] = useState<string | null>(null);
-  const take = (f: File | undefined) => {
+  const take = (files: FileList | null | undefined) => {
+    const f = files?.[0];
     if (!f) return;
-    const p = problem(f);
+    const p = dropProblem(files.length) ?? problem(f);
     setComplaint(p);
-    if (!p) onFile(f);
+    if (!p) f.arrayBuffer().then((bytes) => onFile(f.name, bytes), () => setComplaint("That could not be read: it may be a folder, or in use by another program."));
   };
-  const drop = (e: DragEvent<HTMLLabelElement>) => { e.preventDefault(); setOver(false); if (!busy) take(e.dataTransfer.files[0]); };
+  const drop = (e: DragEvent<HTMLLabelElement>) => { e.preventDefault(); setOver(false); if (!busy) take(e.dataTransfer.files); };
   return (
     <>
       <label
@@ -217,7 +223,7 @@ function DropZone({ title, hint, accept, busy, onFile, problem }: {
         <Icon name="CloudArrowUp" weight="duotone" size={38} />
         <strong>{title}</strong>
         <span>{hint}</span>
-        <input type="file" accept={accept} disabled={busy} onChange={(e) => { take(e.target.files?.[0]); e.target.value = ""; }} />
+        <input type="file" accept={accept} disabled={busy} onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
         <span className="btn"><Icon name="UploadSimple" size={15} />Choose a file</span>
       </label>
       {complaint ? <p className="error-line" role="alert"><Icon name="WarningOctagon" weight="fill" size={16} />{complaint}</p> : null}
@@ -237,7 +243,7 @@ function EmailIntake({ busy, onRun }: { busy: boolean; onRun: (name: string, byt
     <>
       <DropZone
         title="Drop an email here" hint="A .eml file (in Outlook or Gmail: save or download the message). Up to 10 MB." accept=".eml,message/rfc822" busy={busy}
-        problem={(f) => sizeProblem("email", f.size)} onFile={(f) => { void f.arrayBuffer().then((b) => onRun(f.name, b)); }}
+        problem={(f) => sizeProblem("email", f.size)} onFile={onRun}
       />
       <details className="paste">
         <summary><Icon name="FileText" size={15} />Or paste the message source</summary>
@@ -258,7 +264,7 @@ function FileIntake({ busy, onRun }: { busy: boolean; onRun: (name: string, byte
   return (
     <DropZone
       title="Drop a file here" hint="Documents, PDFs, images and archives are opened in the sandbox, never on your desktop. Up to 16 MB." busy={busy}
-      problem={(f) => sizeProblem("file", f.size)} onFile={(f) => { void f.arrayBuffer().then((b) => onRun(f.name, b)); }}
+      problem={(f) => sizeProblem("file", f.size)} onFile={onRun}
     />
   );
 }
@@ -278,7 +284,7 @@ function Result({ done, headingRef, onDetonate }: { done: Done; headingRef: RefO
         <div className="hero-main">
           <div className="eyebrow">
             <span className="eyebrow-item"><Icon name={kindIcon(r.type)} size={14} />{r.type === "url" ? "Link" : r.type === "email" ? "Email" : "File"}</span>
-            <span className="eyebrow-item mono" title={done.what}>{shortWhat(done.what)}</span>
+            <span className="eyebrow-item mono" title={plainName(done.what)}>{shortWhat(done.what)}</span>
             <span className="eyebrow-item">{relativeTime(new Date(done.at).toISOString(), Date.now())}</span>
           </div>
           <div ref={headingRef} tabIndex={-1} className="hero-headline">
@@ -369,14 +375,14 @@ function PagePanel({ p }: { p: PageSummary }) {
       <ul className="facts">
         <li><strong>{PAGE_STATUS[p.status] ?? p.status}</strong>{p.http_status ? ` · HTTP ${p.http_status}` : ""}{p.error ? ` · ${p.error.replaceAll("_", " ")}` : ""}</li>
         {p.chain_hosts.length > 0 ? <li>Went through <span className="mono">{p.chain_hosts.join(" → ")}</span></li> : null}
-        {p.title ? <li>Title: <strong>{p.title}</strong></li> : null}
+        {p.title ? <li>Title: <strong>{plainName(p.title)}</strong></li> : null}
         <li>Asks for {asks}</li>
         {p.markers.length > 0 ? <li>Hides from analysis: it {p.markers.map((m) => MARKER_TEXT[m] ?? m).join("; ")}</li> : null}
         {p.downloads.length > 0 ? <li>Tried to download {p.downloads.map((d) => `.${d || "?"}`).join(", ")} (nothing was kept)</li> : null}
         <li>Contacted {p.hosts_contacted} host{p.hosts_contacted === 1 ? "" : "s"}</li>
         {p.tls_valid_from ? <li>Certificate issued {new Date(p.tls_valid_from * 1000).toISOString().slice(0, 10)}</li> : null}
       </ul>
-      {p.screenshot_jpeg ? <img className="page-shot" src={`data:image/jpeg;base64,${p.screenshot_jpeg}`} alt={`What the page showed${p.title ? `: ${p.title}` : ""}`} /> : null}
+      {p.screenshot_jpeg ? <img className="page-shot" src={`data:image/jpeg;base64,${p.screenshot_jpeg}`} alt={`What the page showed${p.title ? `: ${plainName(p.title)}` : ""}`} /> : null}
       <p className="muted">Opened in a throwaway browser, from this computer's internet connection. Nothing was typed or sent to the page, and the screenshot is not stored.</p>
     </Panel>
   );

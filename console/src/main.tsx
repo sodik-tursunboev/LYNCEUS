@@ -194,4 +194,9 @@ function PendingCount({ api }: { api: Api }) {
   return n > 0 ? <span className="nav-count" title={`${n} waiting for your decision`}>{n}<span className="sr-only"> waiting</span></span> : null;
 }
 
+// A file dropped beside the drop zone would be opened by the browser: a suspicious page would run in this tab.
+for (const type of ["dragover", "drop"] as const) {
+  window.addEventListener(type, (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+}
+
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
