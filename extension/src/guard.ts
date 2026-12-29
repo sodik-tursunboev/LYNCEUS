@@ -1,6 +1,6 @@
 import type { LinkState, NativeLink } from "./native";
-import { AGENT_DOWN, AGENT_SLOW, gravity, isBad, type State } from "./protocol";
-import { isCheckable, keyOf, Overrides, RuleBook, VerdictCache, type Entry } from "./store";
+import { AGENT_DOWN, AGENT_SLOW, gravity, isBad, type State, type VerdictReply } from "./protocol";
+import { askedForm, isCheckable, keyOf, MAX_SHOWN, Overrides, RuleBook, VerdictCache, type Entry } from "./store";
 
 export const MAX_RULES = 500;
 
@@ -45,28 +45,35 @@ export class Guard {
 
   /** The warning page for a URL, with the verdict carried by key and state only. */
   warningUrl(url: string, key: string, state: State): string {
-    return `${this.browser.getURL("warning.html")}?k=${key}&s=${state}&u=${encodeURIComponent(url)}`;
+    const shown = url.length <= MAX_SHOWN ? url : askedForm(url);
+    return `${this.browser.getURL("warning.html")}?k=${key}&s=${state}&u=${encodeURIComponent(shown)}`;
   }
 
   async onNavigation(d: NavigationDetails): Promise<void> {
-    if (d.frameId !== 0 || !isCheckable(d.url)) return;
+    if (d.frameId !== 0 || !isCheckable(askedForm(d.url))) return;
     this.tabUrl.set(d.tabId, d.url);
     const key = await keyOf(d.url);
     if (await this.overrides.active(key)) return;
 
     let entry = await this.cache.get(key);
     if (!entry) {
-      const reply = await this.link.request({ type: "check_url", url: d.url });
+      const reply = await this.link.request({ type: "check_url", url: askedForm(d.url) });
       if (reply.type !== "verdict") {
         this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
         return;
       }
       this.badge("ok");
-      entry = await this.cache.put(key, { state: reply.state, score: reply.score, reasons: reply.reasons, explanation: reply.explanation });
+      entry = await this.remember(d.url, key, reply);
       if (reply.deeperAfterS !== undefined) this.askAgainLater(d.tabId, d.url, key, entry.state, reply.deeperAfterS);
     }
     if (!isBad(entry.state)) return;
     await this.warn(d.tabId, d.url, key, entry.state);
+  }
+
+  /** The verdict goes under the key of the whole URL. BENIGN about only the start of a URL is not kept: the rest was not read. */
+  private remember(url: string, key: string, reply: VerdictReply): Promise<Entry> {
+    const state = reply.state === "BENIGN" && askedForm(url) !== url ? "UNKNOWN" : reply.state;
+    return this.cache.put(key, { state, score: reply.score, reasons: reply.reasons, explanation: reply.explanation });
   }
 
   /**
@@ -84,13 +91,13 @@ export class Guard {
       if (this.reasking.get(tabId) !== url) return; // the tab was closed
       this.reasking.delete(tabId);
       if (this.tabUrl.get(tabId) !== url || (await this.overrides.active(key))) return;
-      const reply = await this.link.request({ type: "check_url", url });
+      const reply = await this.link.request({ type: "check_url", url: askedForm(url) });
       if (reply.type !== "verdict") {
         this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
         return;
       }
       if (gravity(reply.state) <= gravity(had)) return;
-      const entry = await this.cache.put(key, { state: reply.state, score: reply.score, reasons: reply.reasons, explanation: reply.explanation });
+      const entry = await this.remember(url, key, reply);
       await this.removeRule(key); // an older rule would still name the lower state
       await this.warn(tabId, url, key, entry.state);
     }, seconds * 1000);
@@ -111,11 +118,12 @@ export class Guard {
    * the user also says the warning was wrong: the core records the verdict as a false alarm (H1 B3).
    */
   async override(url: string, mistake = false): Promise<{ ok: boolean }> {
-    if (!isCheckable(url)) return { ok: false };
+    const asked = askedForm(url);
+    if (!isCheckable(asked)) return { ok: false };
     const entry = await this.cache.get(await keyOf(url));
     if (!entry || !isBad(entry.state)) return { ok: false };
     const state = entry.state;
-    const reply = await this.link.request({ type: "override", url, state, minutes: 15, ...(mistake ? { mistake: true } : {}) });
+    const reply = await this.link.request({ type: "override", url: asked, state, minutes: 15, ...(mistake ? { mistake: true } : {}) });
     if (reply.type !== "override_ok") {
       this.afterFailure(reply.type === "error" ? reply.error : "unexpected");
       return { ok: false };
@@ -157,7 +165,7 @@ export class Guard {
 
   private async installRule(url: string, key: string, state: State): Promise<void> {
     const plain = url.split("#")[0] ?? url;
-    if (/[*^|]/.test(plain)) return; // not expressible as an exact URL filter: the tab redirect still applies
+    if (/[*^|]/.test(plain) || plain.length > MAX_SHOWN) return; // not expressible as an exact URL filter: the tab redirect still applies
     try {
       const slot = await this.rules.take(key, MAX_RULES);
       if (slot.existing) return;

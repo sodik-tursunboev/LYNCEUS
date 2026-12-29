@@ -1,5 +1,5 @@
 import { STATES, type State } from "./protocol";
-import { VerdictCache, sessionKV } from "./store";
+import { MAX_SHOWN, VerdictCache, sessionKV } from "./store";
 
 /** What the warning page is told by its own address: the verdict key, the state, and the page it stopped. */
 export function readParams(search: string): { key: string; state: State; url: string } | null {
@@ -7,7 +7,7 @@ export function readParams(search: string): { key: string; state: State; url: st
   const key = q.get("k") ?? "";
   const url = q.get("u") ?? "";
   const state = STATES.find((s) => s === q.get("s"));
-  if (!/^[0-9a-f]{64}$/.test(key) || state === undefined || url.length === 0 || url.length > 8192) return null;
+  if (!/^[0-9a-f]{64}$/.test(key) || state === undefined || url.length === 0 || url.length > MAX_SHOWN) return null;
   return { key, state, url };
 }
 

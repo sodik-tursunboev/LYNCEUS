@@ -130,7 +130,7 @@ describe("warning page parameters", () => {
   });
   it.each([
     "", `?k=short&s=MALICIOUS&u=https%3A%2F%2Fx.test`, `?k=${key}&s=BENIGN2&u=https%3A%2F%2Fx.test`, `?k=${key}&s=MALICIOUS`, `?k=${key}&s=MALICIOUS&u=`,
-    `?k=${key}&s=MALICIOUS&u=${"a".repeat(8193)}`, `?k=${"A".repeat(64)}&s=MALICIOUS&u=x`,
+    `?k=${key}&s=MALICIOUS&u=${"a".repeat(65_537)}`, `?k=${"A".repeat(64)}&s=MALICIOUS&u=x`,
   ])("refuses %j", (search) => {
     expect(readParams(search)).toBeNull();
   });

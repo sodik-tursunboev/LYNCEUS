@@ -16,9 +16,31 @@ export async function keyOf(url: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** The longest URL the agent and the core accept. */
+export const MAX_ASKED = 8192;
+/** The longest URL the warning page carries whole and a redirect rule is made for. */
+export const MAX_SHOWN = 65_536;
+
+/**
+ * What the agent is asked about a page: its URL, or the start of a longer one. The browser opens a URL
+ * padded to any length, so skipping long ones would let padding hide a page. The name and password
+ * before the host are shortened first: padding there would push the host itself out of the part that is read.
+ */
+export function askedForm(url: string): string {
+  if (url.length <= MAX_ASKED) return url;
+  try {
+    const u = new URL(url);
+    const short = (s: string): string => s.slice(0, 256).replace(/%[0-9a-f]?$/i, "");
+    if (u.username.length + u.password.length > 512) [u.username, u.password] = [short(u.username), short(u.password)];
+    return u.href.slice(0, MAX_ASKED).replace(/%[0-9a-f]?$/i, "");
+  } catch {
+    return url;
+  }
+}
+
 /** Only web pages are checked; the browser's own pages, extension pages, files and odd schemes never leave the browser. */
 export function isCheckable(url: string): boolean {
-  if (url.length === 0 || url.length > 8192) return false;
+  if (url.length === 0 || url.length > MAX_ASKED) return false;
   if (/[\u0000-\u001f\u007f]/.test(url)) return false;
   try {
     const u = new URL(url);
