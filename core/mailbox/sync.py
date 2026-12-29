@@ -28,6 +28,8 @@ log = logging.getLogger(__name__)
 SEEN_LIMIT = 5000
 MAX_ATTEMPTS = 3
 MAX_PER_POLL = 200  # a burst is queued for the next poll, not dropped
+MAX_FAILURES = 5  # messages failing in one poll with none getting through: it is not the messages
+_WHOLE_MAILBOX = frozenset({"auth", "rate", "network"})  # never the fault of one message
 
 
 class MailSource(Protocol):
@@ -150,17 +152,23 @@ class Mailbox:
             False  # a message must be tried again, so the history position must not move on
         )
         self._truncated = False  # the per-poll limit left unread mail: same rule, position stays
+        self._stuck: set[str] = set()  # failed in an earlier poll: tried after all other mail
+        self._late: dict[str, str] = {}  # those of them met in this poll, by key
+        self._failed: dict[str, Exception] = {}  # what failed in this poll, by key
+        self._through = 0  # messages finished in this poll
 
     def poll(self) -> None:
         """One round. Never raises for a Gmail problem: it records it and waits."""
         if self._clock() < self.backoff_until:
             return
         self.stats.polls += 1
+        self._late, self._failed, self._through = {}, {}, 0
         try:
             if self.state.history_id is None:
                 self._connect()
             else:
                 self._follow()
+            self._settle()
             self.stats.last_error = None
         except GmailError as e:
             self.stats.last_error = e.kind
@@ -253,13 +261,62 @@ class Mailbox:
             key = message_key(mid)
             if self.state.has(key):
                 continue
+            if key in self._stuck:
+                self._late[key] = mid
+                self._deferred = True  # still unread: the position stays
+                continue
             if taken >= budget:
                 self._truncated = True  # an unread message is left behind
                 break
             taken += 1
-            self._one(mid, key)
+            self._try(mid, key)
             self._sleep(self.fetch_gap)
         return taken
+
+    def _try(self, mid: str, key: str) -> None:
+        """One message, whose own trouble is put aside: a message the provider cannot deliver, or
+        that we cannot store, must not stop the mail behind it. What concerns the whole mailbox
+        (signed out, throttled, offline) still ends the poll, and so do several failures in a row
+        with nothing getting through."""
+        try:
+            self._one(mid, key)
+        except Exception as e:
+            if isinstance(e, GmailError) and e.kind in _WHOLE_MAILBOX:
+                raise
+            self._deferred = True
+            self._stuck.add(key)
+            self._failed[key] = e
+            if not self._through and len(self._failed) >= MAX_FAILURES:
+                raise
+        else:
+            self._stuck.discard(key)
+
+    def _settle(self) -> None:
+        """After all other mail: the messages that failed before, once more. One that fails while
+        others get through is itself at fault; after MAX_ATTEMPTS such polls it is recorded as not
+        analysed, so the position can move on. Otherwise the failure is reported and waits."""
+        for key, mid in list(self._late.items())[:MAX_PER_POLL]:
+            self._try(mid, key)
+            self._sleep(self.fetch_gap)
+        for key, trouble in list(self._failed.items()) if self._through else []:
+            n = self.state.attempts.get(key, 0) + 1
+            self.state.attempts[key] = n
+            if n >= MAX_ATTEMPTS:
+                log.warning("a message could not be read or stored: %s", type(trouble).__name__)
+                self.stats.gave_up += 1
+                self.store(
+                    unscored(
+                        uuid.uuid4(), key, VerdictState.ERROR,
+                        "The message could not be read or recorded.", "unreadable",
+                    )
+                )  # fmt: skip
+                self.state.mark(key)
+                self._stuck.discard(key)
+                del self._failed[key]
+                self._not_analysed("unreadable")
+            self.state.save()
+        for trouble in self._failed.values():
+            raise trouble
 
     def _not_analysed(self, reason: str) -> None:
         """A message the parser could not finish is never silent (H1 A6): it joins the flagged list
@@ -278,6 +335,7 @@ class Mailbox:
                 self.stats.vanished += 1
                 self.state.mark(key)
                 self.state.save()
+                self._through += 1
                 return
             if e.kind == "too_large":
                 self.stats.too_large += 1
@@ -288,6 +346,7 @@ class Mailbox:
                 self.store(analysis)
                 self.state.mark(key)
                 self.state.save()
+                self._through += 1
                 self._not_analysed("too_large")
                 return
             raise
@@ -304,6 +363,7 @@ class Mailbox:
         self.store(analysis)
         self.state.mark(key)
         self.state.save()
+        self._through += 1
         self.stats.analysed += 1
         reason = analysis.report.reason
         if verdict.state is VerdictState.ERROR or (reason or "").startswith("parser_"):
