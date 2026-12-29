@@ -84,3 +84,15 @@ def test_a_sender_without_a_readable_address_keeps_its_name(sender: str) -> None
     got = mailparse.scan(raw(From=sender))["headers"]["from"]
     assert [a["name"] for a in got] == ["PayPal"] and got[0]["domain"] in ("", "80.evil.test")
     assert parsed(raw(From=sender)).headers.from_[0].name == "PayPal"
+
+
+URL = "https://evil-site.test/login"
+PAGE = f'<!-- x --><div><a href="{URL}">x</a></div>'.encode()
+
+
+@pytest.mark.parametrize("name", ["a.html", "a.HTM", "a.shtml", "a.xhtml", "a.html. "])
+def test_an_attached_page_is_read_whatever_type_it_is_sent_as(name: str) -> None:
+    out = mailparse.scan(eml(attachments=[(name, PAGE, "application/octet-stream")]))
+    assert [link["url"] for link in out["links"]] == [URL]
+    other = mailparse.scan(eml(attachments=[("a.bin", PAGE, "application/octet-stream")]))
+    assert other["links"] == []

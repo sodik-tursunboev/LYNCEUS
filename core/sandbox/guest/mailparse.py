@@ -47,6 +47,7 @@ _AUTH_RESULTS = {"pass", "fail", "softfail", "neutral", "none", "temperror", "pe
 _BAD_CODECS = {"unicode_escape", "raw_unicode_escape", "idna", "punycode", "undefined"}
 _ASCII = bytes(range(128))
 _HTML_TYPES = {"text/html", "application/xhtml+xml"}
+_PAGE_NAME = re.compile(r"\.(?:x?html?|shtml?|xht)$", re.I)
 
 
 def _words(value: str) -> str:
@@ -303,7 +304,8 @@ def scan(raw: bytes) -> dict[str, Any]:
         magic = detect_magic(data)
 
         active: list[str] = []
-        if ctype in _HTML_TYPES or magic in ("html", "svg"):
+        page_name = magic is None and _PAGE_NAME.search(filename or "")  # opens in the browser
+        if ctype in _HTML_TYPES or magic in ("html", "svg") or page_name:
             for text in _texts(data, node.get_content_charset()):
                 if len(text) > MAX_HTML_CHARS:
                     hit.add("part_bytes")
