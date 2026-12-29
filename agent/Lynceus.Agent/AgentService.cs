@@ -13,7 +13,7 @@ public sealed class AgentService(AgentConfig config, ILogger<AgentService> log) 
         var token = TokenStore.Resolve(dataDir);
         var folders = Folders.ToWatch(config);
         var spool = new Spool(Path.Combine(dataDir, "spool.jsonl"), config.MaxSpoolRecords, config.MaxKnownIds);
-        using var http = CoreHttp.Create(new Uri(config.CoreUrl), TimeSpan.FromSeconds(90));
+        using var http = CoreHttp.Create(new Uri(config.CoreUrl), TimeSpan.FromSeconds(90), () => token);
         var core = new CoreClient(http, () => token);
         using var pipeline = new FilePipeline(config, folders, spool, core, log);
         var toasts = TryToasts(log);
@@ -44,7 +44,7 @@ public sealed class AgentService(AgentConfig config, ILogger<AgentService> log) 
         var responses = new ActionRunner(
             core, flagged, quarantine, config.ResponseMode, text => Notify(toasts, text),
             pipeline.Suppress, log);
-        var secret = Endpoints.LoadOrCreateSecret(dataDir);
+        var secret = Endpoints.LoadOrCreateSecret(AgentConfig.DefaultDataDir); // where the native host looks; it does not read agent.json
         var handler = new RequestHandler(core, () => pipeline.Stats, (host, state) => Notify(toasts, ToastText.ForBlock(host, state)));
         var server = new PipeServer(Endpoints.PipeName(), secret, handler, log);
         var supervisor = new CoreSupervisor(config, token, log, new RollingLog(Path.Combine(dataDir, "core.log")));

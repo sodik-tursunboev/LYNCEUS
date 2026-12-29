@@ -10,7 +10,7 @@ public sealed class RequestHandler(CoreClient core, Func<PipelineStats> stats, A
     internal const string Rejected = "rejected";
     internal const string OverrideNotRecorded = "override_not_recorded";
 
-    private static readonly TimeSpan CoreDeadline = TimeSpan.FromSeconds(4);
+    internal static readonly TimeSpan CoreDeadline = TimeSpan.FromSeconds(4);
 
     public async Task<byte[]> HandleAsync(Request request, CancellationToken ct)
     {
@@ -38,9 +38,8 @@ public sealed class RequestHandler(CoreClient core, Func<PipelineStats> stats, A
 
     private async Task<byte[]> CheckUrlAsync(Request request, CancellationToken ct)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(CoreDeadline);
-        var result = await core.CheckUrlAsync(request.Url!, limit.Token).ConfigureAwait(false);
+        var result = await WithinDeadlineAsync(
+            limit => core.CheckUrlAsync(request.Url!, limit), new CoreResult(CoreStatus.Unavailable, Detail: CoreClient.Timeout), ct).ConfigureAwait(false);
         if (result.Status != CoreStatus.Ok)
         {
             return Protocol.Error(request.Id, result.Status is CoreStatus.Rejected or CoreStatus.TooLarge ? Rejected : CoreUnavailable);
@@ -83,6 +82,21 @@ public sealed class RequestHandler(CoreClient core, Func<PipelineStats> stats, A
             request.Id);
     }
 
+    /// <summary>A core that takes too long is a core failure to report, not a reason to hang up on the browser.</summary>
+    private static async Task<T> WithinDeadlineAsync<T>(Func<CancellationToken, Task<T>> ask, T tooLate, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(CoreDeadline);
+        try
+        {
+            return await ask(limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return tooLate;
+        }
+    }
+
     /// <summary>Tell the user (host and state only) that a page was stopped. A failure here never costs the reply.</summary>
     private void Announce(string url, string state)
     {
@@ -101,9 +115,10 @@ public sealed class RequestHandler(CoreClient core, Func<PipelineStats> stats, A
 
     private async Task<byte[]> OverrideAsync(Request request, CancellationToken ct)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(CoreDeadline);
-        var result = await core.OverrideAsync(request.Url!, request.State, request.Minutes, limit.Token, request.Mistake).ConfigureAwait(false);
+        var result = await WithinDeadlineAsync(
+            limit => core.OverrideAsync(request.Url!, request.State, request.Minutes, limit, request.Mistake),
+            new OverrideResult(CoreStatus.Unavailable, Detail: CoreClient.Timeout),
+            ct).ConfigureAwait(false);
         if (result.Status != CoreStatus.Ok || result.ExpiresAt is not { } expires)
         {
             // the audit record is part of the override: no record, no continue

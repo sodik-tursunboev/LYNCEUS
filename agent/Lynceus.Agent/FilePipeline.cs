@@ -24,6 +24,8 @@ public sealed class FilePipeline : IDisposable
     private static readonly string[] TemporaryExtensions =
         [".crdownload", ".tmp", ".part", ".partial", ".download", ".opdownload", ".!ut", ".bc!"];
 
+    private const int OfficeOwnerFileBytes = 165;
+
     private static readonly TimeSpan CheckpointMargin = TimeSpan.FromMinutes(2);
 
     private readonly AgentConfig config;
@@ -35,7 +37,7 @@ public sealed class FilePipeline : IDisposable
     private readonly string statePath;
     private readonly ConcurrentDictionary<string, Pending> pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, FileSystemWatcher?> watchers = [];
-    private readonly Dictionary<string, int> attempts = [];
+    private readonly Dictionary<string, Trouble> troubles = [];
     private readonly object watcherGate = new();
     private DateTimeOffset checkpoint;
     private volatile bool rescanWanted;
@@ -70,6 +72,13 @@ public sealed class FilePipeline : IDisposable
         || name.StartsWith("~$", StringComparison.Ordinal)
         || name.EndsWith('~')
         || TemporaryExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A file to leave alone for now. Office's owner file ("~$name", the user's name and nothing else) is never
+    /// larger than 165 bytes: a bigger file with that name is a download like any other and is judged.
+    /// </summary>
+    private static bool IsUnfinished(string name, long size) =>
+        IsTemporaryName(name) && !(size > OfficeOwnerFileBytes && name.StartsWith("~$", StringComparison.Ordinal) && !IsTemporaryName(name.TrimStart('~', '$')));
 
     public static string EventId(string path, long size, long modifiedTicks)
     {
@@ -256,7 +265,8 @@ public sealed class FilePipeline : IDisposable
             return;
         }
 
-        if (IsTemporaryName(Path.GetFileName(full)))
+        var name = Path.GetFileName(full);
+        if (IsUnfinished(name, long.MaxValue))
         {
             return;
         }
@@ -270,6 +280,11 @@ public sealed class FilePipeline : IDisposable
 
         var entry = new Pending(now);
         var (size, modified) = Sample(full);
+        if (IsUnfinished(name, size))
+        {
+            return;
+        }
+
         if (size >= 0 && spool.Knows(EventId(full, size, modified)))
         {
             return; // seen before, unchanged
@@ -428,7 +443,7 @@ public sealed class FilePipeline : IDisposable
         {
             foreach (var file in Walk(folder))
             {
-                if (!IsTemporaryName(file.Name) && (file.LastWriteTimeUtc >= since || file.CreationTimeUtc >= since))
+                if (!IsUnfinished(file.Name, file.Length) && (file.LastWriteTimeUtc >= since || file.CreationTimeUtc >= since))
                 {
                     found.Add(file);
                 }
@@ -492,11 +507,12 @@ public sealed class FilePipeline : IDisposable
                 using var document = JsonDocument.Parse(File.ReadAllBytes(statePath));
                 if (document.RootElement.TryGetProperty("checkpoint", out var value) && value.TryGetDateTimeOffset(out var at))
                 {
-                    return at;
+                    // a checkpoint ahead of the clock (it was set back since) would hide every file until it catches up
+                    return at <= time.GetUtcNow() ? at : time.GetUtcNow().AddDays(-1);
                 }
             }
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException)
         {
             log.LogWarning("the agent state file could not be read ({Type}); looking back one day", e.GetType().Name);
             return time.GetUtcNow().AddDays(-1);
@@ -560,7 +576,13 @@ public sealed class FilePipeline : IDisposable
 
     private sealed record Snapshot(string Sha256, long Size, string? Magic, string? Host, byte[]? Data);
 
-    /// <summary>Judge the oldest waiting file. Returns false when there was nothing to do right now.</summary>
+    /// <summary>What has gone wrong with one waiting file (in memory only): how often, since when, and how many files had been judged by then.</summary>
+    private sealed record Trouble(int Count, DateTimeOffset Since, long JudgedThen);
+
+    /// <summary>
+    /// Judge the oldest waiting file that is due. Returns false when there was nothing to do right now. Whatever
+    /// one file provokes (here or in the core) puts that file back, so it can never hold up the ones behind it.
+    /// </summary>
     internal async Task<bool> DeliverOneAsync(CancellationToken ct)
     {
         var now = time.GetUtcNow();
@@ -569,18 +591,40 @@ public sealed class FilePipeline : IDisposable
             return false;
         }
 
+        try
+        {
+            return await DeliverAsync(e, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogError("file {Id} could not be handled ({Type})", e.Id[..8], ex.GetType().Name);
+            if (!TryLater(e, "an unexpected failure"))
+            {
+                CouldNotCheck(e, null, "parser_failed");
+            }
+
+            return true;
+        }
+    }
+
+    private async Task<bool> DeliverAsync(FileEvent e, CancellationToken ct)
+    {
         switch (ReadFile(e, out var snapshot))
         {
             case ReadState.Vanished:
                 Interlocked.Increment(ref vanished);
-                spool.Complete(e.Id, "vanished");
+                Complete(e, "vanished");
                 return true;
             case ReadState.Skipped:
                 Interlocked.Increment(ref skipped);
-                spool.Complete(e.Id, "skipped");
+                Complete(e, "skipped");
                 return true;
             case ReadState.Unstable or ReadState.Busy:
-                TryLater(e, "the file was changing or locked");
+                if (!TryLater(e, "the file was changing or locked", locked: true))
+                {
+                    CouldNotCheck(e, null, "parser_locked");
+                }
+
                 return true;
         }
 
@@ -601,11 +645,17 @@ public sealed class FilePipeline : IDisposable
                 return true;
             case CoreStatus.Unavailable or CoreStatus.Unauthorized:
                 CoreIsDown(result);
+                if (result.FailedOnRequest && !TryLater(e, "the core failed on it", coreFailed: true))
+                {
+                    CouldNotCheck(e, file, "parser_no_answer");
+                }
+
                 return false;
             default:
                 Interlocked.Increment(ref errors);
                 log.LogError("the core refused file {Id}: {Detail}", e.Id[..8], result.Detail);
-                spool.Complete(e.Id, "rejected");
+                Complete(e, "rejected");
+                CouldNotCheck(e, file, "parser_refused");
                 return true;
         }
     }
@@ -690,13 +740,27 @@ public sealed class FilePipeline : IDisposable
             return;
         }
 
-        attempts.Remove(e.Id);
-        spool.Complete(e.Id, verdict.State);
+        Complete(e, verdict.State);
         Interlocked.Increment(ref judged);
         log.LogInformation("file {Id} judged {State}", e.Id[..8], verdict.State);
+        Announce(new FileOutcome(e, file.Sha256, file.Host, file.Magic, verdict));
+    }
+
+    private void Complete(FileEvent e, string outcome)
+    {
+        troubles.Remove(e.Id);
+        spool.Complete(e.Id, outcome);
+    }
+
+    /// <summary>The user is told that this file was never judged: silence would read as "nothing wrong with it".</summary>
+    private void CouldNotCheck(FileEvent e, Snapshot? file, string reason) =>
+        Announce(new FileOutcome(e, file?.Sha256 ?? string.Empty, file?.Host, file?.Magic, new FileVerdict("ERROR", null, [], reason, Inspected: false, Persisted: false, Recommended: null)));
+
+    private void Announce(FileOutcome outcome)
+    {
         try
         {
-            Judged?.Invoke(new FileOutcome(e, file.Sha256, file.Host, file.Magic, verdict));
+            Judged?.Invoke(outcome);
         }
         catch (Exception ex)
         {
@@ -704,21 +768,37 @@ public sealed class FilePipeline : IDisposable
         }
     }
 
-    /// <summary>Put the event back for another try, or give up after MaxAttempts and say so.</summary>
-    private bool TryLater(FileEvent e, string why)
+    /// <summary>
+    /// Put the event back for another try, or give up (false) and say so. A file that is locked gets GiveUpSeconds,
+    /// as one that was locked when first seen; anything else MaxAttempts. A failure of the core counts against the
+    /// file only once the core has judged another file since: a core that fails on everything loses nothing.
+    /// </summary>
+    private bool TryLater(FileEvent e, string why, bool locked = false, bool coreFailed = false)
     {
-        var count = attempts.GetValueOrDefault(e.Id) + 1;
-        if (count >= config.MaxAttempts)
+        var now = time.GetUtcNow();
+        var trouble = troubles.GetValueOrDefault(e.Id) ?? new Trouble(0, now, Interlocked.Read(ref judged));
+        trouble = trouble with { Count = trouble.Count + 1 };
+        var enough = locked
+            ? now - trouble.Since > TimeSpan.FromSeconds(config.GiveUpSeconds)
+            : trouble.Count >= config.MaxAttempts && (!coreFailed || Interlocked.Read(ref judged) > trouble.JudgedThen);
+        if (enough)
         {
-            attempts.Remove(e.Id);
             Interlocked.Increment(ref gaveUp);
-            log.LogWarning("gave up on file {Id} after {Count} tries: {Why}", e.Id[..8], count, why);
-            spool.Complete(e.Id, "gave_up");
+            log.LogWarning("gave up on file {Id} after {Count} tries: {Why}", e.Id[..8], trouble.Count, why);
+            Complete(e, "gave_up");
             return false;
         }
 
-        attempts[e.Id] = count;
-        spool.Defer(e.Id, time.GetUtcNow() + (TimeSpan.FromMilliseconds(config.RetryBaseMillis) * count));
+        troubles[e.Id] = trouble;
+        var wait = TimeSpan.FromMilliseconds(Math.Min((double)config.RetryBaseMillis * trouble.Count, config.RetryMaxMillis));
+        if (coreFailed)
+        {
+            // the whole queue pauses until coreDownUntil; this file waits a few turns longer, or, being the
+            // oldest, it would be the first one tried again every time and nothing behind it would ever be judged
+            wait = (coreDownUntil - now) + wait + TimeSpan.FromMilliseconds(4 * config.TickMillis);
+        }
+
+        spool.Defer(e.Id, now + wait);
         return true;
     }
 

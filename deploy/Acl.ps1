@@ -26,7 +26,8 @@ function Get-ChangeableByOthers {
         -bor $rights::ChangePermissions -bor $rights::TakeOwnership
     $found = New-Object System.Collections.Generic.List[string]
     foreach ($rule in (Get-Acl -LiteralPath $Path).Access) {
-        if ($rule.AccessControlType -ne 'Allow' -or (($rule.FileSystemRights -band $change) -eq 0)) { continue }
+        # 0x50000000: "generic write" and "generic all", which an entry meant for the files inside may carry unmapped
+        if ($rule.AccessControlType -ne 'Allow' -or (([int]$rule.FileSystemRights -band ([int]$change -bor 0x50000000)) -eq 0)) { continue }
         $sid = $null
         try { $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]) } catch { }
         if ($sid -and (Test-TrustedSid $sid)) { continue }
@@ -95,7 +96,7 @@ function Set-AgentCoreConfig {
         [Parameter(Mandatory)][string]$WorkingDir,
         [int]$Port = 8765
     )
-    $cfg = if (Test-Path -LiteralPath $ConfigPath) { Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json } else { $null }
+    $cfg = if (Test-Path -LiteralPath $ConfigPath) { Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
     if ($null -eq $cfg) { $cfg = [pscustomobject]@{} }
     if ($cfg.PSObject.Properties['CoreCommand'] -and $cfg.CoreCommand) { return 'kept' }
     if (Test-Path -LiteralPath $ConfigPath) { Copy-Item -LiteralPath $ConfigPath "$ConfigPath.bak" -Force }
@@ -109,6 +110,30 @@ function Set-AgentCoreConfig {
     New-Item -ItemType Directory -Force (Split-Path -Parent $ConfigPath) | Out-Null
     [IO.File]::WriteAllText($ConfigPath, ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
     return 'written'
+}
+
+# One line that changes when any of these files does (a folder means every .py file below it), and whether
+# that line is the one kept in a file. Used to tell a copy made from an older checkout from a current one.
+function Get-FilesStamp {
+    param([Parameter(Mandatory)][string[]]$Path)
+    $files = foreach ($p in $Path) {
+        if (Test-Path -LiteralPath $p -PathType Container) { Get-ChildItem -LiteralPath $p -Recurse -File -Filter *.py | Sort-Object FullName }
+        else { Get-Item -LiteralPath $p }
+    }
+    return (@($files | ForEach-Object { $_.Name + ':' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }) -join ' ')
+}
+
+function Test-Stamp {
+    param([Parameter(Mandatory)][string]$File, [Parameter(Mandatory)][string]$Stamp)
+    return ((Test-Path -LiteralPath $File) -and ("$(Get-Content -LiteralPath $File -Raw)".Trim() -eq $Stamp))
+}
+
+# Stop the programs of an install, by name and only those that run from it.
+function Stop-FromInstall {
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Folder)
+    $found = @(Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Test-IsUnder $_.Path $Folder) })
+    foreach ($p in $found) { & taskkill /PID $p.Id /T /F | Out-Null }
+    return $found.Count
 }
 
 # True when $child is $parent or lies below it (a separator is required, so C:\a\bc is not under C:\a\b).

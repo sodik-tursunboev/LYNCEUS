@@ -90,7 +90,14 @@ public static partial class MarkOfTheWeb
             return null;
         }
 
-        var host = uri.IdnHost.ToLowerInvariant().TrimEnd('.');
-        return HostPattern().IsMatch(host) ? host : null;
+        try
+        {
+            var host = uri.IdnHost.ToLowerInvariant().TrimEnd('.');
+            return HostPattern().IsMatch(host) ? host : null;
+        }
+        catch (UriFormatException)
+        {
+            return null; // a name IDN rules forbid parses as a URL and only fails here
+        }
     }
 }

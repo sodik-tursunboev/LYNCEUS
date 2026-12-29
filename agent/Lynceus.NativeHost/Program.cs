@@ -1,4 +1,5 @@
 using System.IO.Pipes;
+using System.Security.Principal;
 using Lynceus.Ipc;
 using Lynceus.NativeHost;
 
@@ -32,7 +33,9 @@ namespace Lynceus.NativeHost
         /// <summary>Connect to the agent's pipe and prove we know the install secret. Null if the agent is not there.</summary>
         internal static async Task<Stream?> ConnectAsync(string pipeName, string secret, CancellationToken ct)
         {
-            var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            // Identification: whatever answers under this name may see who we are, never act as us
+            var pipe = new NamedPipeClientStream(
+                ".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Identification);
             try
             {
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);

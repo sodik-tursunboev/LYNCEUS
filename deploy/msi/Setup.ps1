@@ -63,7 +63,7 @@ try {
 
     # ---- configuration (your settings are kept) ------------------------------------------------------
     $config = Join-Path $home_ 'agent.json'
-    $cfg = if (Test-Path $config) { Get-Content $config -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
+    $cfg = if (Test-Path $config) { Get-Content $config -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{} }
     $oursOrNew = (-not $cfg.CoreWorkingDir) -or (Test-IsUnder $cfg.CoreWorkingDir $install)
     if ($oursOrNew -or $forceConfig) {
         if (Test-Path $config) { Copy-Item $config "$config.bak" -Force }
@@ -103,11 +103,11 @@ try {
     # ---- register and start -----------------------------------------------------------------------------
     if (-not $skipRegister) {
         Say 'registering start-at-logon and the browser bridge'
-        & $agentExe --install
+        & $agentExe --install | Out-Null   # piped: PowerShell does not wait for a program without a console otherwise
         $status = (& $agentExe --status) -join ' '
         if ($status -match 'False') {   # seen once: the Edge entry missing after the first call, present after a second
             Say "registration incomplete ($status); trying once more"
-            Start-Sleep -Seconds 2; & $agentExe --install
+            Start-Sleep -Seconds 2; & $agentExe --install | Out-Null
             $status = (& $agentExe --status) -join ' '
         }
         if ($status -match 'False') { Say ('WARNING: registration still incomplete (' + $status + '). Run "' + $agentExe + '" --install') } else { Say $status }

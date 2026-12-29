@@ -20,11 +20,14 @@ $ErrorActionPreference = 'Stop'
 function Say($text) { Write-Host "[uninstall] $text" }
 $installFull = [System.IO.Path]::GetFullPath($InstallDir)
 $agentExe = Join-Path $installFull 'agent\Lynceus.Agent.exe'
-foreach ($p in @(Get-Process -Name 'Lynceus.Agent' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Test-IsUnder $_.Path $installFull) })) {
-    Say "stopping the agent ($($p.Id))"; & taskkill /PID $p.Id /T /F | Out-Null
-}
+if (Stop-FromInstall 'Lynceus.Agent' $installFull) { Say 'stopped the agent' }
 Start-Sleep -Seconds 2
-if ((-not $NoRegister) -and (Test-Path $agentExe)) { Say 'removing start-at-logon and the browser bridge'; & $agentExe --uninstall }
+if ((-not $NoRegister) -and (Test-Path $agentExe)) {
+    Say 'removing start-at-logon and the browser bridge'
+    & $agentExe --uninstall | ForEach-Object { Say $_ }   # piped: PowerShell does not wait for a program without a console otherwise
+    if ($LASTEXITCODE) { throw 'the agent could not remove its registration (see agent.log in the data folder): nothing was deleted' }
+}
+if (Stop-FromInstall 'Lynceus.NativeHost' $installFull) { Start-Sleep -Milliseconds 500 }   # the browser's helper keeps its file in use
 if (Test-Path $installFull) {
     # only ever delete what is certainly a Lynceus install: a wrong -InstallDir must not wipe another folder
     if (-not (Test-LynceusInstall $installFull)) { throw "$installFull does not look like a Lynceus install (no agent\Lynceus.Agent.exe): nothing was deleted" }

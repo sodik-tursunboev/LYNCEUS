@@ -35,10 +35,14 @@ Start-Sleep -Seconds 2
 $runValue = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).LynceusAgent
 if ($runValue -and (Test-IsUnder ($runValue.Trim('"')) $install)) {
     Say 'removing start-at-logon and the browser bridge'
-    & $agentExe --uninstall
+    & $agentExe --uninstall | Out-Null   # piped: PowerShell does not wait for a program without a console otherwise
+    if ($LASTEXITCODE) { Say "the agent could not remove its registration (exit $LASTEXITCODE); see agent.log" }
     Remove-Item -Path 'HKCU:\Software\Classes\AppUserModelId\Lynceus.Agent' -Recurse -ErrorAction SilentlyContinue   # the toast sender name
 } else {
     Say 'start-at-logon is not registered for this install: left alone'
+}
+foreach ($p in @(Get-Process -Name 'Lynceus.NativeHost' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Test-IsUnder $_.Path $install) })) {
+    & taskkill /PID $p.Id /T /F | Out-Null   # the browser's helper keeps its file in use
 }
 $sandbox = Join-Path $install 'engine\.sandbox'
 if (Test-Path $sandbox) { Remove-Item $sandbox -Recurse -Force -ErrorAction SilentlyContinue; Say 'removed the sandbox folder' }

@@ -79,6 +79,9 @@ internal static partial class NativeDelete
     private const uint OpenReparsePoint = 0x00200000;
     private const uint SequentialScan = 0x08000000;
     private const int FileDispositionInfo = 4;
+    private const int FileDispositionInfoEx = 21;
+    private const int DispositionDelete = 0x1;
+    private const int DispositionIgnoreReadOnly = 0x10;
     private const uint ReparseAttribute = 0x400;
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
@@ -131,6 +134,14 @@ internal static partial class NativeDelete
 
     public static void MarkForDeletion(SafeFileHandle handle)
     {
+        // A read-only file cannot be marked the plain way: it would stay for good. Disks without the newer call
+        // (FAT, exFAT) refuse it, and get the plain one.
+        var flags = DispositionDelete | DispositionIgnoreReadOnly;
+        if (SetFileInformationByHandle(handle, FileDispositionInfoEx, ref flags, sizeof(int)))
+        {
+            return;
+        }
+
         var flag = 1;
         if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref flag, sizeof(int)))
         {
@@ -384,8 +395,10 @@ public sealed class QuarantineStore(string root, RealFileSystem? fileSystem = nu
 
         try
         {
-            var useSealed = record.KeyB64 is not null && fs.Exists(Path.Combine(dir, Sealed));
-            if (!useSealed && HashOf(payload) != record.Sha256)
+            // the plain copy, while it is there and right: a seal that went wrong must not keep the file from you
+            var usePlain = fs.Exists(payload) && HashOf(payload) == record.Sha256;
+            var useSealed = !usePlain && record.KeyB64 is not null && fs.Exists(Path.Combine(dir, Sealed));
+            if (!usePlain && !useSealed)
             {
                 return Fail("payload_changed");
             }
@@ -400,6 +413,13 @@ public sealed class QuarantineStore(string root, RealFileSystem? fileSystem = nu
             if (folder is null || !Directory.Exists(folder))
             {
                 return Fail("folder_missing");
+            }
+
+            // The folder was no link when the file was taken from it. One that is now would put a file judged
+            // dangerous somewhere else, such as a start-up folder, chosen by whoever may write next to it.
+            if (IsBehindLink(original))
+            {
+                return Fail("link");
             }
 
             var target = fs.Exists(original) ? Unique(original) : original;
@@ -594,8 +614,17 @@ public sealed class QuarantineStore(string root, RealFileSystem? fileSystem = nu
     private bool HasPayload(string dir, Record record) =>
         fs.Exists(Path.Combine(dir, Payload)) || (record.KeyB64 is not null && fs.Exists(Path.Combine(dir, Sealed)));
 
-    private static byte[] UnwrapKey(string wrapped) =>
-        ProtectedData.Unprotect(Convert.FromBase64String(wrapped), KeyEntropy, DataProtectionScope.CurrentUser);
+    private static byte[] UnwrapKey(string wrapped)
+    {
+        try
+        {
+            return ProtectedData.Unprotect(Convert.FromBase64String(wrapped), KeyEntropy, DataProtectionScope.CurrentUser);
+        }
+        catch (FormatException e)
+        {
+            throw new CryptographicException("the key in the quarantine record is damaged", e);
+        }
+    }
 
     private string UnsealedHash(string sealedPath, byte[] key)
     {
@@ -641,15 +670,20 @@ public sealed class QuarantineStore(string root, RealFileSystem? fileSystem = nu
             return "link";
         }
 
-        for (var parent = Path.GetDirectoryName(full); parent is not null; parent = Path.GetDirectoryName(parent))
+        return IsBehindLink(full) ? "link" : null;
+    }
+
+    private static bool IsBehindLink(string fullPath)
+    {
+        for (var parent = Path.GetDirectoryName(fullPath); parent is not null; parent = Path.GetDirectoryName(parent))
         {
             if (new DirectoryInfo(parent).LinkTarget is not null)
             {
-                return "link";
+                return true;
             }
         }
 
-        return null;
+        return false;
     }
 
     /// <summary>True for the store folder itself or anything under it (a folder named like it, such as "quarantine-x", is not).</summary>
