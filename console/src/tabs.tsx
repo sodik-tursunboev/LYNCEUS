@@ -3,14 +3,14 @@
 // reports; nothing here changes anything.
 import { useState, type ReactNode } from "react";
 import type { Api } from "./api";
-import { relativeTime } from "./analysis";
+import { OWN_SETTINGS, relativeTime } from "./analysis";
 import { plural, ruleWords, when } from "./format";
 import { Icon, type IconName } from "./Icon";
 import { GO } from "./keys";
 import { consequence, LABEL, MAIL_LABEL, type Verb } from "./policy";
 import { VERDICT, type Tone } from "./theme";
 import type { EventRow, IntelHealth, MailboxStatus, RuleFeedback, VerdictState } from "./types";
-import { Badge, Chip, Empty, ErrorLine, PageTitle, Panel, Skeleton, useLoad } from "./ui";
+import { Badge, Chip, coreAnswers, Empty, ErrorLine, PageTitle, Panel, Skeleton, useLoad } from "./ui";
 
 const Ago = ({ iso }: { iso: string }) => <time dateTime={iso} title={when(iso)}>{relativeTime(iso, Date.now())}</time>;
 
@@ -42,9 +42,9 @@ export function ProtectionPage({ api }: { api: Api }) {
   const health = useLoad(() => api.health(), [api], 5000);
   const mailbox = useLoad(() => api.mailbox(), [api], 10000);
   const intel = useLoad<IntelHealth>(() => api.intelHealth(), [api], 30000);
-  const up = health.data?.status === "ok";
-  const mail = MAIL[mailbox.data?.state ?? ""] ?? { tone: "info" as Tone, text: mailbox.data?.state ?? "…", help: "" };
-  const m: MailboxStatus | null = mailbox.data;
+  const up = coreAnswers(health);
+  const mail = mailbox.error ? { tone: "warn" as Tone, text: "unknown", help: "The core did not say how the mailbox is doing." } : MAIL[mailbox.data?.state ?? ""] ?? { tone: "info" as Tone, text: mailbox.data?.state ?? "…", help: "" };
+  const m: MailboxStatus | null = mailbox.error ? null : mailbox.data;
   return (
     <>
       <PageTitle icon="ShieldStar" title="Protection" lead="Every guard Lynceus runs, and what each one is doing right now. Anything that is off says so, and how to turn it on." />
@@ -72,7 +72,7 @@ export function ProtectionPage({ api }: { api: Api }) {
 
       <Panel title="Outside lookups" icon="Broadcast" actions={intel.data ? <span className="muted">{plural(intel.data.providers.length, "provider")}</span> : null}>
         {intel.data === null ? (intel.error ? <p className="muted">Could not be read from the core.</p> : <Skeleton lines={3} />) : intel.data.providers.length === 0 ? (
-          <Empty icon="LockKey" title="None: nothing leaves this computer">No outside service is asked about anything. Lists can be turned on with LYNCEUS_INTEL_PROVIDERS (see .env.example).</Empty>
+          <Empty icon="LockKey" title="None">No outside provider is asked about anything. Lists can be turned on with LYNCEUS_INTEL_PROVIDERS (see .env.example). {OWN_SETTINGS}</Empty>
         ) : (
           <ul className="guards">
             {intel.data.providers.map((p) => (
@@ -218,7 +218,7 @@ export function GuidePage() {
         <Panel title="What stays on this computer" icon="LockKey">
           <ul className="guide-list">
             <li>Links, messages and files are judged here, by Lynceus's own rules, in a sandbox. Nothing is run.</li>
-            <li>Outside lookups are off unless you turn them on; even then only a registered domain name is sent, never a full link, a message or a file (see Protection).</li>
+            <li>Outside lookups are off unless you turn them on; the providers then get only a registered domain name, never a full link, a message or a file (see Protection). {OWN_SETTINGS}</li>
             <li>Nothing is ever deleted. Quarantine moves a file to a private folder, or a message to a label or folder in your mailbox, and both come back with Restore.</li>
             <li>This console keeps your session for this tab only, and remembers one thing between visits: your theme.</li>
             <li>The audit log records every decision without file names or locations.</li>

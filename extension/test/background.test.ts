@@ -12,10 +12,10 @@ function installChrome() {
   const chromeFake = {
     runtime: { id: "testid", getURL: (p: string) => `chrome-extension://testid/${p}`, connectNative: vi.fn(() => port), onMessage: event("onMessage"), lastError: undefined },
     storage: { session: { store: {} as Record<string, unknown>, get: async function (this: { store: Record<string, unknown> }, k: string) { return { [k]: this.store[k] }; }, set: async function (this: { store: Record<string, unknown> }, o: Record<string, unknown>) { Object.assign(this.store, o); } } },
-    webNavigation: { onBeforeNavigate: event("onBeforeNavigate"), onCommitted: event("onCommitted") },
+    webNavigation: { onBeforeNavigate: event("onBeforeNavigate"), onCommitted: event("onCommitted"), onErrorOccurred: event("onErrorOccurred") },
     tabs: { update: vi.fn(async () => undefined), onRemoved: event("onRemoved") },
     action: { setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn(), setTitle: vi.fn() },
-    declarativeNetRequest: { updateSessionRules: vi.fn(async () => undefined) },
+    declarativeNetRequest: { getSessionRules: vi.fn(async () => []), updateSessionRules: vi.fn(async () => undefined) },
   };
   vi.stubGlobal("chrome", chromeFake);
   return { chromeFake, listeners, port: port as FakePort };

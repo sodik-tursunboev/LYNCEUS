@@ -6,7 +6,7 @@ import { Icon } from "./Icon";
 import { consequence, group, GROUPS, isMail, LABEL, MAIL_LABEL, reasonText, verbsFor, type Verb } from "./policy";
 import { kindIcon, verdictMeta, type Tone } from "./theme";
 import type { ActionRow, EventRow, FeedbackLabel } from "./types";
-import { Badge, Chip, ConfirmButton, CopyButton, Distribution, Empty, ErrorLine, Gauge, Hash, PageTitle, Panel, Skeleton, Stat, useLoad } from "./ui";
+import { Badge, Chip, ConfirmButton, CopyButton, coreAnswers, Distribution, Empty, ErrorLine, Gauge, Hash, PageTitle, Panel, Skeleton, Stat, useLoad } from "./ui";
 import { SignalsPanel } from "./workbench";
 
 const Ago = ({ iso }: { iso: string }) => <time dateTime={iso} title={when(iso)}>{relativeTime(iso, Date.now())}</time>;
@@ -22,18 +22,32 @@ const MAIL_TONE: Record<string, { tone: Tone; text: string }> = {
   off: { tone: "info", text: "not set up" },
 };
 
+type Loaded<T> = { data: T | null; error: string | null };
+interface Tile { tone: Tone; value: string | number; note: string }
+
+/** The three counts of the overview. What could not be read has no count: a zero, least of all a green one, would claim something. */
+export function overviewTiles(actions: Loaded<Array<Pick<ActionRow, "state">>>, events: Loaded<Array<Pick<EventRow, "state">>>): Record<"waiting" | "quarantined" | "flagged", Tile> {
+  const unread = (l: Loaded<unknown>): Tile | null => (l.error ? { tone: "warn", value: "–", note: "could not be read" } : l.data ? null : { tone: "info", value: "…", note: "checking" });
+  const count = (state: string): number => (actions.data ?? []).filter((a) => a.state === state).length;
+  const flagged = (events.data ?? []).filter((e) => e.state === "MALICIOUS" || e.state === "SUSPICIOUS").length;
+  return {
+    waiting: unread(actions) ?? { tone: count("PENDING") > 0 ? "warn" : "accent", value: count("PENDING"), note: count("PENDING") > 0 ? "decide in Responses" : "nothing waiting" },
+    quarantined: unread(actions) ?? { tone: "accent", value: count("APPLIED"), note: "all restorable" },
+    flagged: unread(events) ?? { tone: flagged > 0 ? "bad" : "ok", value: flagged, note: `of the last ${events.data?.length ?? 0} events` },
+  };
+}
+
 export function Overview({ api }: { api: Api }) {
   const health = useLoad(() => api.health(), [api], 5000);
   const mailbox = useLoad(() => api.mailbox(), [api], 5000);
   const intel = useLoad(() => api.intelHealth(), [api], 30000);
   const actions = useLoad(() => api.actions(undefined, 200), [api], 3000);
   const events = useLoad(() => api.events(undefined, 200), [api], 5000);
-  const waiting = actions.data?.filter((a) => a.state === "PENDING").length ?? 0;
-  const quarantined = actions.data?.filter((a) => a.state === "APPLIED").length ?? 0;
+  const tiles = overviewTiles(actions, events);
   const flagged = events.data?.filter((e) => e.state === "MALICIOUS" || e.state === "SUSPICIOUS") ?? [];
   const feed = collapseRepeats(flagged).slice(0, 7);
-  const mail = MAIL_TONE[mailbox.data?.state ?? ""] ?? { tone: "info" as Tone, text: mailbox.data?.state ?? "…" };
-  const coreUp = health.data?.status === "ok";
+  const mail = mailbox.error ? { tone: "warn" as Tone, text: "unknown" } : MAIL_TONE[mailbox.data?.state ?? ""] ?? { tone: "info" as Tone, text: mailbox.data?.state ?? "…" };
+  const coreUp = coreAnswers(health);
   const usable = intel.data?.providers.filter((p) => p.usable).length ?? 0;
   const lookups = intel.data === null ? (intel.error ? "unknown" : "…") : intel.data.providers.length === 0 ? "off" : `${usable} of ${intel.data.providers.length} usable`;
   return (
@@ -42,16 +56,16 @@ export function Overview({ api }: { api: Api }) {
         icon="Gauge" title="Overview" lead="What Lynceus found, and what is waiting for you."
         actions={<a className="btn primary" href="#/analyze"><Icon name="MagnifyingGlass" size={16} />Analyze something</a>}
       />
-      <ErrorLine error={health.error ?? actions.error} />
+      <ErrorLine error={health.error ?? actions.error ?? events.error} />
       <div className="stats">
         <Stat icon="Heartbeat" label="Core" tone={coreUp ? "ok" : health.error ? "bad" : "info"} value={coreUp ? "running" : health.error ? "down" : "…"} note="the analysis engine" />
-        <Stat icon="Hourglass" label="Waiting for you" tone={waiting > 0 ? "warn" : "accent"} value={waiting} href="#/actions" note={waiting > 0 ? "decide in Responses" : "nothing waiting"} />
-        <Stat icon="Vault" label="In quarantine" value={quarantined} href="#/actions" note="all restorable" />
-        <Stat icon="ShieldWarning" label="Flagged recently" tone={flagged.length > 0 ? "bad" : "ok"} value={flagged.length} href="#/events" note={`of the last ${events.data?.length ?? 0} events`} />
+        <Stat icon="Hourglass" label="Waiting for you" href="#/actions" {...tiles.waiting} />
+        <Stat icon="Vault" label="In quarantine" href="#/actions" {...tiles.quarantined} />
+        <Stat icon="ShieldWarning" label="Flagged recently" href="#/events" {...tiles.flagged} />
       </div>
       <div className="grid">
         <Panel title="Recent detections" icon="Pulse" actions={<a className="panel-link" href="#/events">All events <Icon name="ArrowRight" size={14} /></a>}>
-          {events.data === null ? <Skeleton lines={4} /> : feed.length === 0 ? (
+          {events.data === null ? (events.error ? <p className="muted">Could not be read from the core.</p> : <Skeleton lines={4} />) : feed.length === 0 ? (
             <Empty icon="ShieldCheck" title="Nothing flagged">Links, files and mail are checked as they arrive. Detections will appear here.</Empty>
           ) : (
             <ul className="feed">

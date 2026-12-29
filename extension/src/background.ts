@@ -8,7 +8,7 @@ const kv = sessionKV(chrome.storage.session);
 let guard: Guard | undefined;
 
 const link = new NativeLink(chrome.runtime, (state) => {
-  if (guard) guard.badge(state === "up" ? "ok" : "down");
+  guard?.linkChanged(state);
 });
 
 guard = new Guard(
@@ -19,22 +19,30 @@ guard = new Guard(
   {
     getURL: (path) => chrome.runtime.getURL(path),
     updateTab: (tabId, url) => chrome.tabs.update(tabId, { url }),
+    replaceTab: async (tabId, url) => {
+      const { index, windowId, active } = await chrome.tabs.get(tabId);
+      await chrome.tabs.create({ url, index, windowId, active });
+      const asleep = await chrome.tabs.discard(tabId).catch(() => undefined); // a discarded page runs nothing, so it cannot object to being closed
+      await chrome.tabs.remove(asleep?.id ?? tabId);
+    },
     setBadge: (text, color, title) => {
       void chrome.action.setBadgeText({ text });
       void chrome.action.setBadgeBackgroundColor({ color });
       void chrome.action.setTitle({ title });
     },
+    sessionRuleIds: async () => (await chrome.declarativeNetRequest.getSessionRules()).map((r) => r.id),
     updateSessionRules: (change) => chrome.declarativeNetRequest.updateSessionRules(change),
   },
 );
 
 link.connect();
 
-const onNav = (d: { tabId: number; frameId: number; url: string }): void => {
-  void guard?.onNavigation({ tabId: d.tabId, frameId: d.frameId, url: d.url });
+const onNav = (committed: boolean) => (d: { tabId: number; frameId: number; url: string }): void => {
+  void guard?.onNavigation({ tabId: d.tabId, frameId: d.frameId, url: d.url, committed });
 };
-chrome.webNavigation.onBeforeNavigate.addListener(onNav);
-chrome.webNavigation.onCommitted.addListener(onNav); // the page a redirect ended on
+chrome.webNavigation.onBeforeNavigate.addListener(onNav(false));
+chrome.webNavigation.onCommitted.addListener(onNav(true)); // the page a redirect ended on
+chrome.webNavigation.onErrorOccurred.addListener((d) => guard?.onNavigationFailed(d));
 chrome.tabs.onRemoved.addListener((tabId) => guard?.forgetTab(tabId));
 
 /**

@@ -193,12 +193,17 @@ export const Spinner = ({ label }: { label?: string }) => (
   <span className="spinner" role="status"><Icon name="CircleNotch" size={18} />{label ? <span>{label}</span> : null}</span>
 );
 
+/** Is the core answering now? After a failed check the last good answer is still in `data`, so that alone says nothing. */
+export const coreAnswers = (health: { data: { status: string } | null; error: string | null }): boolean => health.error === null && health.data?.status === "ok";
+
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[], everyMs = 0): { data: T | null; error: string | null; reload: () => void } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
+  // another event, another filter: what was loaded for the old one must not stand under the new one
+  useEffect(() => { setData(null); setError(null); }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let live = true;
     const run = () =>

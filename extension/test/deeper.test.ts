@@ -142,7 +142,7 @@ describe("a page whose deeper look is running", () => {
     await g.guard.onNavigation(nav(PAGE));
     await g.timers[0]!.run();
     expect(g.browser.tabs).toHaveLength(2);
-    expect(g.timers).toHaveLength(1);
+    expect(g.timers.filter((x) => x.ms === 12_000)).toHaveLength(1); // the others look whether the warning page arrived
     expect(g.asked()).toBe(2);
 
     // one navigation is reported twice by the browser (before it starts and when it commits): still one re-ask

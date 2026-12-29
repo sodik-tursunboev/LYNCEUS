@@ -134,6 +134,19 @@ export function sizeProblem(kind: "email" | "file", size: number): string | null
   return size > LIMITS[kind] ? `That is ${formatBytes(size)}; Lynceus reads up to ${formatBytes(LIMITS[kind])}.` : null;
 }
 
+/** One at a time: reading only the first of several files would leave the others looking checked. */
+export const dropProblem = (count: number): string | null => (count > 1 ? `Those are ${count} files; Lynceus reads one at a time, so none was read. Drop them one by one.` : null);
+
+/**
+ * A name chosen by someone else, for the screen: characters that are invisible or turn the reading direction
+ * (they make "invoice[U+202E]fdp.exe" look like "invoiceexe.pdf") are written out.
+ */
+export const plainName = (name: string): string =>
+  name.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
+
+/** Not in the core's list of providers, so a page that names them all must name these too. */
+export const OWN_SETTINGS = "Two settings of their own are not listed: LYNCEUS_FILE_REPUTATION sends the fingerprint of a downloaded program to VirusTotal, and LYNCEUS_AUTO_DETONATION opens risky links in the sandboxed browser.";
+
 export type Pasted = "empty" | "url" | "email" | "unclear";
 
 /** What a pasted block of text most likely is: a link, or the source of a message. */

@@ -45,18 +45,22 @@ export interface FakeBrowser extends Browser {
   rules: chrome.declarativeNetRequest.Rule[];
   removed: number[];
   failRules: boolean;
+  replaced: Array<{ tabId: number; url: string }>;
 }
 
 export function fakeBrowser(): FakeBrowser {
   const b: FakeBrowser = {
-    tabs: [], badges: [], rules: [], removed: [], failRules: false,
+    tabs: [], badges: [], rules: [], removed: [], failRules: false, replaced: [],
     getURL: (path) => `chrome-extension://testid/${path}`,
     updateTab: async (tabId, url) => void b.tabs.push({ tabId, url }),
+    replaceTab: async (tabId, url) => void b.replaced.push({ tabId, url }),
     setBadge: (text, _color, title) => void b.badges.push({ text, title }),
+    sessionRuleIds: async () => b.rules.map((r) => r.id),
     updateSessionRules: async (change) => {
       if (b.failRules) throw new Error("no host access");
-      b.removed.push(...(change.removeRuleIds ?? []));
+      b.removed.push(...(change.removeRuleIds ?? []).filter((id) => b.rules.some((r) => r.id === id))); // an id with no rule is ignored, as the browser does
       b.rules = b.rules.filter((r) => !(change.removeRuleIds ?? []).includes(r.id));
+      if ((change.addRules ?? []).some((a) => b.rules.some((r) => r.id === a.id))) throw new Error("does not have a unique ID"); // as the browser does
       b.rules.push(...(change.addRules ?? []));
     },
   };
