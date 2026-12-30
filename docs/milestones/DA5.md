@@ -2,9 +2,9 @@
 
 **Status (2026-11-22): approved by the owner ("use plan and go ahead"); the work that needs no owner decision and no Docker is built and measured, results in section 6. The items that need a decision or Docker are listed as handoffs in `GATES-DA5.md` (G80 to G88) and in section 6.** The plan text below is kept as it was approved.
 
-**Asked by the owner (2026-11-22):** "more subagents, and a deeper phishing analysis tool, and before that a plan: how to maximise phishing detection, increase the detection rate, reduce the false-positive rate, and make the Lynceus agent more intelligent."
+**Asked by the owner (2026-11-22):** "a deeper phishing analysis tool, and before that a plan: how to maximise phishing detection, increase the detection rate, reduce the false-positive rate, and make the Lynceus agent more intelligent."
 
-Nothing in this plan is built. Per CLAUDE.md the plan waits for approval. It rests on today's measurements (DA4, below) and on four independent read-only reviews (detection levers, false-alarm levers, the agent's decision loop, published state of the art). Where a number comes from a review and not from a report in this repository it is marked *(review)* and is re-checked in the first step of its work package. Gains are **ceilings or measured deltas, never promises**.
+Nothing in this plan is built. Per CLAUDE.md the plan waits for approval. It rests on today's measurements (DA4, below) and on four read-only reviews (detection levers, false-alarm levers, the agent's decision loop, published state of the art). Where a number comes from a review and not from a report in this repository it is marked *(review)* and is re-checked in the first step of its work package. Gains are **ceilings or measured deltas, never promises**.
 
 ## 1. Where we stand (all measured, intervals in the reports)
 

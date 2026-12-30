@@ -5,7 +5,7 @@ using Lynceus.NativeHost;
 
 namespace Lynceus.Agent.Tests;
 
-/// <summary>Findings from the independent security review (R1): each one has a test that fails without its fix.</summary>
+/// <summary>Findings from the security review (R1): each one has a test that fails without its fix.</summary>
 public sealed class HardeningTests
 {
     [Fact]

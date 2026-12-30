@@ -570,7 +570,7 @@ Each new message is analysed once (de-duplicated by id, 5,000 ids remembered), m
 
 ## 16. Security model
 
-Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md). Independent adversarial review: [milestones/R1.md](milestones/R1.md).
+Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md). Adversarial review: [milestones/R1.md](milestones/R1.md).
 
 | Threat | Defence |
 |---|---|
@@ -724,4 +724,4 @@ Full text: [DECISIONS.md](DECISIONS.md).
 
 ## 22. Development history
 
-81 commits from 2026-11-04 (M0) to 2026-11-10 (E1, URL ruleset 1.1.0), in milestones: M0 foundation · M1 URL engine · M2 messages and files in the sandbox · M3 threat intelligence (v0.1) · M4 agent and extension · M5 / M5b Gmail and Outlook · M6 / M6b responses and email quarantine · M7 hardening and deploy · R1 independent security review · UI1 workbench · R2 installer and window · R3 deep content and hashes · ADR-023 macro analysis and the model · E1 real-data evaluation. Each milestone's plan, acceptance criteria and results: [milestones/](milestones).
+81 commits from 2026-11-04 (M0) to 2026-11-10 (E1, URL ruleset 1.1.0), in milestones: M0 foundation · M1 URL engine · M2 messages and files in the sandbox · M3 threat intelligence (v0.1) · M4 agent and extension · M5 / M5b Gmail and Outlook · M6 / M6b responses and email quarantine · M7 hardening and deploy · R1 security review · UI1 workbench · R2 installer and window · R3 deep content and hashes · ADR-023 macro analysis and the model · E1 real-data evaluation. Each milestone's plan, acceptance criteria and results: [milestones/](milestones).

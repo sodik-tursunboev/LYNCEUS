@@ -82,7 +82,7 @@ not_typos = [
 shared_hosts = [
   "sites.google.com", "docs.google.com", "drive.google.com", "forms.office.com", "sharepoint.com",
   "onedrive.live.com", "1drv.ms", "storage.googleapis.com",
-  # added after the independent review: official hosts that serve whatever a user uploads or scripts
+  # added after the security review: official hosts that serve whatever a user uploads or scripts
   "script.google.com", "forms.gle", "firebasestorage.googleapis.com", "dropbox.com", "github.com",
   "githubusercontent.com", "sway.office.com", "notion.so", "blob.core.windows.net", "amazonaws.com",
   # the same kind of service on other listed domains: anyone's virtual machine, repository, form,

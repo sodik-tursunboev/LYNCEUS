@@ -145,7 +145,7 @@ def hands_over_control(u: ParsedUrl, depth: int = _MAX_LAYERS) -> bool:
     parameter or in its name (not only the well-known redirect names), a redirect inside a
     redirect, an address in the path (AMP viewers), or an endpoint known to redirect to an address
     it does not show. Such a link on an official domain is not "the official site", so the allowlist
-    must not vouch for it (independent review R1). It decides only that: it adds no score."""
+    must not vouch for it (security review R1). It decides only that: it adds no score."""
     if depth <= 0:
         return True
     path = unquote(u.path)

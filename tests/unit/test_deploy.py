@@ -1,4 +1,4 @@
-"""The deploy scripts' safety helpers (independent review R1): who can change the folder the core
+"""The deploy scripts' safety helpers (security review R1): who can change the folder the core
 runs from, that an uninstall only ever deletes what is certainly Lynceus's, and that quarantined
 files are not deleted by accident. Everything runs against folders made under pytest's temp
 directory, never the real install or data folder, and with -NoRegister so the registry is not

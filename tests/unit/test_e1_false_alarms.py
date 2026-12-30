@@ -72,7 +72,7 @@ def test_real_redirectors_and_look_alike_share_paths_are_still_flagged(url: str)
 
 
 def test_a_share_dialog_is_still_not_vouched_for_as_the_official_site() -> None:
-    """It passes a URL along, so the allow-list must not call it BENIGN (independent review R1)."""
+    """It passes a URL along, so the allow-list must not call it BENIGN (security review R1)."""
     v = analyze_url(
         "https://www.linkedin.com/shareArticle?url=https%3A%2F%2Fnews.example.test%2Fa"
     ).verdict

@@ -137,8 +137,8 @@ Written to be read before trusting anything in the repo. "Not verified" means co
 - Tests block non-loopback network use (`tests/conftest.py`); the manual live test turns the block off on purpose.
 - ADR-007 (evidence encryption) is unsigned; ADR-008 to ADR-011 were decided by the owner as recorded in `docs/DECISIONS.md`.
 
-## Found by the independent review (R1, 2026-11-06): what remains after the fixes
-Two reviewers who had not seen the code before read it adversarially; `docs/milestones/R1.md` lists every finding and what happened to it. These are the ones that are **not fully closed**:
+## Found by the security review (R1, 2026-11-06): what remains after the fixes
+Two separate review passes read the code adversarially; `docs/milestones/R1.md` lists every finding and what happened to it. These are the ones that are **not fully closed**:
 
 - **The checkout can be changed by other accounts on this machine.** Confirmed with `icacls`: a folder made directly under `C:\` inherits "Authenticated Users: Modify". The core runs from the checkout with your rights and your token, so on a computer with a second account, that account could run code as you. `deploy\install.ps1` now **warns** and `-HardenAcl` restricts the folder to you, SYSTEM and Administrators (tested on a temporary folder; it was not applied to your checkout). On a computer only you use this does not matter.
 - **Pages loaded inside frames are never checked.** Only the top-level page is judged and redirected, so a clean wrapper page can frame a lookalike page. Judging sub-frames means a core check for every ad and embed; not done.

@@ -387,7 +387,7 @@ Full detail: [PRIVACY.md](PRIVACY.md).
 | Local IPC | named pipe for the current user only, with a per-install secret |
 | SSRF guard | redirect resolver re-checks every hop and every resolved IP (built, off) |
 | Pinned parsers | sandbox libraries installed by hash |
-| Independent review | two reviewers attacked the code (R1); findings fixed or listed |
+| Security review | two separate passes attacked the code (R1); findings fixed or listed |
 | Packaged-app trap | installers refuse to run inside a packaged app's private registry and check Windows' own view |
 | Folder permissions | `install.ps1 -HardenAcl` restricts the checkout to you, SYSTEM and Administrators |
 
